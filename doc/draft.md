@@ -24,10 +24,6 @@
   * show sample value for each mark and 'jump to' button
   * show marks in ruler and track overview
   * name?
-* track color
-  * make color table with generator
-    * use hsv or better to vary hue
-  * use different color per file?
 * track overview with navigation
   * similar to ableton arangement view overview
   * similar to scrollbar, but some extra features
@@ -91,6 +87,10 @@
 * [x] option to invert zooming, scrolling
 * [x] option to close everything at once (like a fresh start)
 
+* track color
+  * make color table with generator
+    * use hsv or better to vary hue
+  * use different color per file?
 
 ## Diff functionality
   * at least start with cli options to select 2 tracks from 1 or 2 files
