@@ -1,18 +1,13 @@
+use crate::model::ruler::timeline::{TIME_DECIMALS, TimelineContext, TimelineRulerKind};
 use crate::model::{
     self, Action,
     hover_info::{HoverInfo, HoverInfoE},
 };
 use anyhow::Result;
 
-use super::{
-    format_sample_block_label,
-    ticks::{self, TickLabel, TriangleType},
-};
+use super::ticks::{self, TriangleType};
 
-pub(crate) fn ui_hover_interaction_and_tick(
-    ui: &mut egui::Ui,
-    model: &mut model::Model,
-) -> Result<Option<egui::Rect>> {
+pub(crate) fn update_hover(ui: &egui::Ui, model: &mut model::Model) {
     let rect = ui.min_rect();
     if let Some(pos_in_rect) = ui
         .ctx()
@@ -35,11 +30,18 @@ pub(crate) fn ui_hover_interaction_and_tick(
         });
         model.actions.push(Action::SetHoverInfo(hover_info));
     }
+}
 
+pub(crate) fn ui_hover_tick(
+    ui: &mut egui::Ui,
+    model: &model::Model,
+    kind: TimelineRulerKind,
+    context: TimelineContext,
+) -> Result<Option<egui::Rect>> {
     let mut hover_text_rect = None;
     if let HoverInfoE::IsHovered(hover_info) = &model.tracks.hover_info {
         let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
-        hover_text_rect = ui_hover_tick_label(ui, model, hover_info);
+        hover_text_rect = ui_hover_tick_label(ui, hover_info, kind, context);
         ui_hover_tick_line_triangle(ui, hover_info, accent);
     }
     Ok(hover_text_rect)
@@ -47,18 +49,32 @@ pub(crate) fn ui_hover_interaction_and_tick(
 
 fn ui_hover_tick_label(
     ui: &mut egui::Ui,
-    model: &model::Model,
     hover_info: &HoverInfo,
+    kind: TimelineRulerKind,
+    context: TimelineContext,
 ) -> Option<egui::Rect> {
     let sample_ix = hover_info.sample_ix.round() as i64;
     ticks::ui_tick_label(
         ui,
         hover_info.screen_pos.x,
-        TickLabel::Text(format_sample_block_label(
-            sample_ix,
-            model.block_size,
-            model.user_config.blocks.enabled,
-        )),
+        if kind == TimelineRulerKind::Time {
+            // Hover coordinates can originate in a track with a different sample rate.
+            crate::model::ruler::timeline::format_time(
+                context
+                    .camera
+                    .screen_x_to_time(hover_info.screen_pos.x, context.screen_rect),
+                TIME_DECIMALS,
+            )
+        } else {
+            let sample_ix = context.sample_rate.map_or(sample_ix, |rate| {
+                (context
+                    .camera
+                    .screen_x_to_time(hover_info.screen_pos.x, context.screen_rect)
+                    * rate as f64)
+                    .round() as i64
+            });
+            context.sample_label(kind, sample_ix)
+        },
         None,
         true,
     )

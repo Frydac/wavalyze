@@ -1,9 +1,8 @@
 use crate::{
     audio::sample,
-    model::{self, ruler},
+    model::ruler::{self, timeline::TimelineTick},
     view::util::{rp, rpc},
 };
-use thousands::Separable;
 
 /// Indicates how many pixels apart the grid lines should be (at least)
 pub const NR_PIXELS_PER_TICK: f32 = 50.0;
@@ -11,23 +10,7 @@ pub(crate) const TICK_HEIGHT_LONG: f32 = 13.0;
 const TICK_HEIGHT_MID: f32 = 8.0;
 const TICK_HEIGHT_SHORT: f32 = 4.0;
 
-#[derive(Clone)]
-pub(crate) enum TickLabel {
-    SampleIx(i64),
-    Text(String),
-}
-
-impl From<i64> for TickLabel {
-    fn from(value: i64) -> Self {
-        TickLabel::SampleIx(value)
-    }
-}
-
-impl From<String> for TickLabel {
-    fn from(value: String) -> Self {
-        TickLabel::Text(value)
-    }
-}
+pub(crate) type TickLabel = String;
 
 #[derive(Clone)]
 struct TickLabelLayout {
@@ -80,6 +63,11 @@ pub(crate) fn ui_selection_tick_label_pair(
 
     let mut left_layout = layout_tick_label(ui, left.0, left.1);
     let mut right_layout = layout_tick_label(ui, right.0, right.1);
+    if left_layout.text_rect.width() + LABEL_GAP + right_layout.text_rect.width()
+        > ui.min_rect().width()
+    {
+        return None;
+    }
     let mid_x = (left.0 + right.0) * 0.5;
 
     let left_target_right = mid_x - LABEL_GAP * 0.5;
@@ -245,48 +233,29 @@ pub(crate) fn ui_start_end(ui: &mut egui::Ui, ix_range: sample::FracIxRange) {
     );
 }
 
-pub(crate) fn ui_ix_lattice(
+pub(crate) fn ui_lattice(
     ui: &mut egui::Ui,
-    ruler: &mut model::ruler::Time,
-    ix_range: sample::FracIxRange,
+    ticks: &[TimelineTick],
     existing_rects: &mut Vec<egui::Rect>,
 ) {
-    let Some(ix_lattice) = ruler.ix_lattice_for(ix_range) else {
-        return;
-    };
-
-    for tick in &ix_lattice.ticks {
-        let tick_height = match tick.tick_type {
+    for tick in ticks {
+        let height = match tick.tick_type {
             ruler::TickType::Big => TICK_HEIGHT_LONG,
             ruler::TickType::Mid => TICK_HEIGHT_MID,
             ruler::TickType::Small => TICK_HEIGHT_SHORT,
         };
-        ui_tick_line(ui, tick.screen_x, tick_height, None);
-
-        if tick.tick_type == ruler::TickType::Big {
-            let rect = ui_tick_label(
-                ui,
-                tick.screen_x,
-                tick.sample_ix.into(),
-                Some(existing_rects.as_slice()),
-                false,
-            );
-            if let Some(rect) = rect {
-                existing_rects.push(rect);
-            }
-        }
+        ui_tick_line(ui, tick.screen_x, height, None);
     }
-
-    for tick in &ix_lattice.ticks {
-        if tick.tick_type == ruler::TickType::Mid {
-            let rect = ui_tick_label(
+    // Preserve priority: hover, selection, major labels, then midpoint labels.
+    for priority in [ruler::TickType::Big, ruler::TickType::Mid] {
+        for tick in ticks.iter().filter(|tick| tick.tick_type == priority) {
+            if let Some(rect) = ui_tick_label(
                 ui,
                 tick.screen_x,
-                tick.sample_ix.into(),
-                Some(existing_rects.as_slice()),
+                tick.label.clone(),
+                Some(existing_rects),
                 false,
-            );
-            if let Some(rect) = rect {
+            ) {
                 existing_rects.push(rect);
             }
         }
@@ -296,10 +265,6 @@ pub(crate) fn ui_ix_lattice(
 fn layout_tick_label(ui: &egui::Ui, screen_x: f32, text: TickLabel) -> TickLabelLayout {
     let font_id = egui::FontId::proportional(14.0);
     let color = ui.style().visuals.text_color();
-    let text = match text {
-        TickLabel::SampleIx(sample_ix) => format_compact(sample_ix),
-        TickLabel::Text(text) => text,
-    };
     let galley = ui.painter().layout_no_wrap(text, font_id, color);
     let text_size = galley.size();
     let mut text_pos: egui::Pos2 =
@@ -349,48 +314,4 @@ fn paint_tick_label(ui: &mut egui::Ui, layout: &TickLabelLayout, draw_rect: bool
             egui::epaint::StrokeKind::Inside,
         );
     }
-}
-
-fn format_compact(n: i64) -> String {
-    format_compact_exact(n, 2)
-}
-
-fn format_compact_exact(n: i64, max_decimals: usize) -> String {
-    const BASE: i64 = 1000;
-    const SUFFIXES: [&str; 7] = ["", "k", "M", "G", "T", "P", "E"];
-
-    let abs_n = n.abs();
-
-    for exp in (1..SUFFIXES.len()).rev() {
-        let scale = BASE.pow(exp as u32);
-        if abs_n < scale {
-            continue;
-        }
-
-        let q = n / scale;
-        let r = n % scale;
-
-        if r == 0 {
-            return format!("{}{}", q.separate_with_commas(), SUFFIXES[exp]);
-        }
-
-        let mut rem = r.abs();
-        let mut frac_digits = Vec::new();
-
-        for _ in 0..max_decimals {
-            rem *= 10;
-            let digit = rem / scale;
-            rem %= scale;
-
-            let digit_char = (b'0' + digit as u8) as char;
-            frac_digits.push(digit_char);
-
-            if rem == 0 {
-                let frac: String = frac_digits.iter().collect();
-                return format!("{}.{}{}", q.separate_with_commas(), frac, SUFFIXES[exp]);
-            }
-        }
-    }
-
-    n.separate_with_commas()
 }

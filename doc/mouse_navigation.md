@@ -35,7 +35,18 @@ source tracks and diffs are grouped together, and unpaired source tracks are
 removed from the view. See [channel orders and active layouts](channel_orders.md)
 for loaded-channel behavior and restoring removed tracks.
 
-## Time ruler
+## Timeline rulers
+
+Samples, Blocks, and Time are separate rows, each toggled from the **⚙** popup just left of
+the overview, or under **Settings → Timeline rulers**.
+Drag the handle beside a ruler's checkbox to reorder the rows. The saved order also includes
+hidden rulers, so turning one back on restores its place.
+They share the waveform's time position, zoom, hover, and selection. Time uses seconds,
+minutes:seconds, or hours:minutes:seconds, with up to four decimal places (0.1 ms).
+
+Showing the Blocks ruler enables block features. Hiding it leaves those features enabled;
+turning off **Block size** also hides the Blocks ruler. Hidden rows release their vertical space,
+and the overview and waveform navigation still work with all three rows hidden.
 
 | Input | Action |
 |---|---|
@@ -43,11 +54,11 @@ for loaded-channel behavior and restoring removed tracks.
 | Shift + horizontal scroll | Pan time |
 | Ctrl + scroll | Zoom time around pointer |
 
-Ctrl + Shift scrolling has no action on time ruler.
+These controls apply to every timeline ruler. Ctrl + Shift scrolling has no action on them.
 
 ## Overview strip
 
-Overview strip sits above time ruler. Highlighted viewport represents visible time range.
+Overview strip sits above the timeline rulers. Highlighted viewport represents visible time range.
 
 | Input | Action |
 |---|---|
