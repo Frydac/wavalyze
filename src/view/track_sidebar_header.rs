@@ -12,11 +12,45 @@ pub fn ui(ui: &mut egui::Ui, model: &mut model::Model, rect: egui::Rect) {
     );
     header_ui.set_min_size(rect.size());
 
+    for (kind, row_rect) in super::ruler::rows(&model.user_config, rect) {
+        header_ui.painter().text(
+            egui::pos2(row_rect.left() + 8.0, row_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            kind.name(),
+            egui::FontId::proportional(14.0),
+            ui.visuals().text_color(),
+        );
+    }
+
+    // Keep the ruler menu beside the overview, including when every ruler is hidden.
+    let overview_height = super::ruler::OVERVIEW_HEIGHT.min(rect.height());
+    let menu_rect = egui::Rect::from_min_max(
+        egui::pos2((rect.right() - 24.0).max(rect.left()), rect.top()),
+        egui::pos2(rect.right(), rect.top() + overview_height),
+    );
+    let mut menu_ui = header_ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(menu_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let response = menu_ui.button("⚙").on_hover_text("Timeline rulers");
+    egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if super::ruler::visibility_controls(ui, &mut model.user_config) {
+                model.user_config.save_to_storage();
+            }
+        });
+
     // Align the skew control with the right-most per-track ruler slot and its Y zoom controls.
+    let ruler_height = rect.height() - overview_height;
+    if ruler_height <= 0.0 {
+        return;
+    }
     let slot_width = RULER_SLOT_WIDTH.min(rect.width());
     let skew_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - slot_width, rect.top()),
-        egui::vec2(slot_width, rect.height()),
+        egui::pos2(rect.right() - slot_width, rect.top() + overview_height),
+        egui::vec2(slot_width, ruler_height),
     );
     let mut skew_ui = header_ui.new_child(egui::UiBuilder::new().max_rect(skew_rect).layout(
         egui::Layout::centered_and_justified(egui::Direction::TopDown),

@@ -1,5 +1,8 @@
 // Store all app config in one place
-use crate::model::{ruler::ValueDisplayScale, shortcuts::ShortcutConfig};
+use crate::model::{
+    ruler::{ValueDisplayScale, timeline::TimelineRulerKind},
+    shortcuts::ShortcutConfig,
+};
 use egui::{Color32, Visuals};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,6 +37,7 @@ pub struct Config {
     pub sample_value_ruler_max_samples_per_pixel: f32,
     pub value_display_scale: ValueDisplayScale,
     pub blocks: BlockConfig,
+    pub timeline_rulers: TimelineRulerConfig,
     /// Scroll-wheel pan/zoom sensitivity and direction, per axis.
     pub navigation: NavigationConfig,
     pub shortcuts: ShortcutConfig,
@@ -82,11 +86,32 @@ pub struct BlockConfig {
     pub snap_selection: bool,
 }
 
+/// Visibility and preferred order of the horizontal rulers, including hidden rows.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct TimelineRulerConfig {
+    pub samples: bool,
+    pub blocks: bool,
+    pub time: bool,
+    pub order: Vec<TimelineRulerKind>,
+}
+
+impl Default for TimelineRulerConfig {
+    fn default() -> Self {
+        Self {
+            samples: true,
+            blocks: true,
+            time: true,
+            order: TimelineRulerKind::ALL.to_vec(),
+        }
+    }
+}
+
 impl Default for BlockConfig {
     fn default() -> Self {
         Self {
             default_size: 1024,
-            enabled: false,
+            enabled: true,
             show_grid: false,
             grid_min_spacing_px: 25.0,
             snap_selection: false,
@@ -256,6 +281,7 @@ impl Default for Config {
             show_hover_info: true,
             tracks_width_info: 250.0,
             blocks: BlockConfig::default(),
+            timeline_rulers: TimelineRulerConfig::default(),
             show_amplitude_ruler: true,
             show_db_ruler: false,
             round_minmax_waveform_to_pixel_center: true,
@@ -272,6 +298,74 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn timeline_ruler_visible(&self, kind: TimelineRulerKind) -> bool {
+        match kind {
+            TimelineRulerKind::Samples => self.timeline_rulers.samples,
+            TimelineRulerKind::Blocks => self.timeline_rulers.blocks && self.blocks.enabled,
+            TimelineRulerKind::Time => self.timeline_rulers.time,
+        }
+    }
+
+    pub fn set_timeline_ruler_visible(&mut self, kind: TimelineRulerKind, visible: bool) {
+        match kind {
+            TimelineRulerKind::Samples => self.timeline_rulers.samples = visible,
+            TimelineRulerKind::Blocks => {
+                self.timeline_rulers.blocks = visible;
+                if visible {
+                    self.blocks.enabled = true;
+                }
+            }
+            TimelineRulerKind::Time => self.timeline_rulers.time = visible,
+        }
+    }
+
+    pub fn set_blocks_enabled(&mut self, enabled: bool) {
+        self.blocks.enabled = enabled;
+        if !enabled {
+            self.timeline_rulers.blocks = false;
+        }
+    }
+
+    pub fn visible_timeline_rulers(&self) -> impl Iterator<Item = TimelineRulerKind> + '_ {
+        self.timeline_ruler_order()
+            .into_iter()
+            .filter(|&kind| self.timeline_ruler_visible(kind))
+    }
+
+    /// Always return every ruler exactly once, including for partial or duplicated saved orders.
+    pub fn timeline_ruler_order(&self) -> [TimelineRulerKind; 3] {
+        let mut order = TimelineRulerKind::ALL;
+        order.sort_by_key(|kind| {
+            self.timeline_rulers
+                .order
+                .iter()
+                .position(|entry| entry == kind)
+                .unwrap_or(usize::MAX)
+        });
+        order
+    }
+
+    pub fn reorder_timeline_ruler(
+        &mut self,
+        dragged: TimelineRulerKind,
+        target: TimelineRulerKind,
+        after: bool,
+    ) -> bool {
+        if dragged == target {
+            return false;
+        }
+        let original = self.timeline_ruler_order().to_vec();
+        let mut order = original.clone();
+        order.retain(|&kind| kind != dragged);
+        let target_index = order.iter().position(|&kind| kind == target).unwrap();
+        order.insert(target_index + usize::from(after), dragged);
+        if order == original {
+            return false;
+        }
+        self.timeline_rulers.order = order;
+        true
+    }
+
     pub fn reset_to_default(&mut self) {
         *self = Self::default();
     }
@@ -387,9 +481,91 @@ mod tests {
     }
 
     #[test]
+    fn timeline_order_persists_through_visibility_storage_and_reset() {
+        use crate::model::ruler::timeline::TimelineRulerKind::{Blocks, Samples, Time};
+        let mut config = Config::default();
+        assert!(config.reorder_timeline_ruler(Time, Samples, false));
+        assert_eq!(config.timeline_ruler_order(), [Time, Samples, Blocks]);
+        assert!(!config.reorder_timeline_ruler(Time, Time, true));
+        assert!(!config.reorder_timeline_ruler(Time, Samples, false));
+        config.set_timeline_ruler_visible(Samples, false);
+        assert_eq!(
+            config.visible_timeline_rulers().collect::<Vec<_>>(),
+            [Time, Blocks]
+        );
+        let mut restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(config, restored);
+        restored.set_timeline_ruler_visible(Samples, true);
+        assert_eq!(
+            restored.visible_timeline_rulers().collect::<Vec<_>>(),
+            [Time, Samples, Blocks]
+        );
+        restored.reset_to_default();
+        assert_eq!(restored.timeline_ruler_order(), [Samples, Blocks, Time]);
+    }
+
+    #[test]
+    fn timeline_order_defaults_and_repairs_partial_or_duplicate_preferences() {
+        use crate::model::ruler::timeline::TimelineRulerKind::{Blocks, Samples, Time};
+        let old: Config = toml::from_str("[timeline_rulers]\nsamples = false\n").unwrap();
+        assert_eq!(old.timeline_ruler_order(), [Samples, Blocks, Time]);
+        let mut config = Config::default();
+        config.timeline_rulers.order = vec![Time, Time];
+        assert_eq!(config.timeline_ruler_order(), [Time, Samples, Blocks]);
+        assert!(config.reorder_timeline_ruler(Time, Blocks, true));
+        assert_eq!(config.timeline_ruler_order(), [Samples, Blocks, Time]);
+    }
+
+    #[test]
+    fn timeline_visibility_and_block_feature_transitions() {
+        use crate::model::ruler::timeline::TimelineRulerKind as Kind;
+        let mut config = Config::default();
+        assert_eq!(
+            config.visible_timeline_rulers().collect::<Vec<_>>(),
+            Kind::ALL
+        );
+        config.set_timeline_ruler_visible(Kind::Blocks, false);
+        assert!(config.blocks.enabled);
+        assert!(!config.timeline_ruler_visible(Kind::Blocks));
+        config.set_blocks_enabled(false);
+        config.set_timeline_ruler_visible(Kind::Blocks, true);
+        assert!(config.blocks.enabled);
+        assert!(config.timeline_ruler_visible(Kind::Blocks));
+        config.set_blocks_enabled(false);
+        assert!(!config.timeline_rulers.blocks);
+        config.set_blocks_enabled(true);
+        assert!(!config.timeline_ruler_visible(Kind::Blocks));
+        assert!(config.timeline_ruler_visible(Kind::Samples));
+        assert!(config.timeline_ruler_visible(Kind::Time));
+    }
+
+    #[test]
+    fn all_timeline_visibility_combinations_survive_storage_and_reset() {
+        use crate::model::ruler::timeline::TimelineRulerKind as Kind;
+        for mask in 0_u32..8 {
+            let mut config = Config::default();
+            for (bit, kind) in Kind::ALL.into_iter().enumerate() {
+                config.set_timeline_ruler_visible(kind, mask & (1 << bit) != 0);
+            }
+            let mut restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+            assert_eq!(restored, config);
+            assert_eq!(
+                restored.visible_timeline_rulers().count(),
+                mask.count_ones() as usize
+            );
+            restored.reset_to_default();
+            assert_eq!(restored.visible_timeline_rulers().count(), 3);
+        }
+        let old: Config = toml::from_str("[blocks]\nenabled = false\n").unwrap();
+        assert!(!old.timeline_ruler_visible(Kind::Blocks));
+        assert!(old.timeline_ruler_visible(Kind::Samples));
+        assert!(old.timeline_ruler_visible(Kind::Time));
+    }
+
+    #[test]
     fn default_block_size_is_1024() {
         assert_eq!(Config::default().blocks.default_size, 1024);
-        assert!(!Config::default().blocks.enabled);
+        assert!(Config::default().blocks.enabled);
     }
 
     #[test]
@@ -398,7 +574,7 @@ mod tests {
             toml::from_str("show_hover_info = true\ntracks_width_info = 120.0\n").unwrap();
 
         assert_eq!(config.blocks.default_size, 1024);
-        assert!(!config.blocks.enabled);
+        assert!(config.blocks.enabled);
     }
 
     #[test]
@@ -444,7 +620,7 @@ mod tests {
         config.blocks.snap_selection = true;
         let restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert!(restored.blocks.snap_selection);
-        assert!(!restored.blocks.enabled);
+        assert!(restored.blocks.enabled);
     }
 
     #[test]

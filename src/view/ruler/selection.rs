@@ -1,10 +1,8 @@
+use crate::model::ruler::timeline::{TimelineContext, TimelineRulerKind};
 use crate::model::{self, selection_info::SelectionInfoE};
 use anyhow::Result;
 
-use super::{
-    format_sample_block_label,
-    ticks::{self, TickLabel, TriangleType},
-};
+use super::ticks::{self, TriangleType};
 
 const SELECTION_EDGE_RENDER_SLACK_PX: f32 = 8.0;
 
@@ -16,6 +14,8 @@ fn selection_edge_is_renderable(rect: egui::Rect, edge_x: f32) -> bool {
 pub fn ui_selection_interaction_and_tics(
     ui: &mut egui::Ui,
     model: &mut model::Model,
+    kind: TimelineRulerKind,
+    context: TimelineContext,
     existing_rects: &mut Vec<egui::Rect>,
 ) -> Result<Vec<egui::Rect>> {
     // Bail out early when there is no active selection to annotate in the ruler.
@@ -40,14 +40,7 @@ pub fn ui_selection_interaction_and_tics(
         .map(|left_x| {
             ticks::ui_tick_line(ui, left_x, ticks::TICK_HEIGHT_LONG, None);
             ticks::ui_triangle(ui, left_x, TriangleType::Left, accent);
-            (
-                left_x,
-                TickLabel::Text(format_sample_block_label(
-                    left_ix,
-                    model.block_size,
-                    model.user_config.blocks.enabled,
-                )),
-            )
+            (left_x, context.sample_label(kind, left_ix))
         });
 
     let right_ix = selection_ix_range.end - 1;
@@ -58,14 +51,7 @@ pub fn ui_selection_interaction_and_tics(
         .map(|right_x| {
             ticks::ui_tick_line(ui, right_x, ticks::TICK_HEIGHT_LONG, None);
             ticks::ui_triangle(ui, right_x - 1.0, TriangleType::Right, accent);
-            (
-                right_x,
-                TickLabel::Text(format_sample_block_label(
-                    right_ix,
-                    model.block_size,
-                    model.user_config.blocks.enabled,
-                )),
-            )
+            (right_x, context.sample_label(kind, right_ix))
         });
 
     // If both labels are visible, try the paired placement logic first so they can resolve
@@ -121,7 +107,7 @@ pub fn ui_selection_interaction_and_tics(
 
 #[cfg(test)]
 mod tests {
-    use super::{super::format_sample_block_label, selection_edge_is_renderable};
+    use super::selection_edge_is_renderable;
 
     #[test]
     fn selection_edge_is_renderable_inside_rect() {
@@ -144,14 +130,5 @@ mod tests {
 
         assert!(!selection_edge_is_renderable(rect, -9.0));
         assert!(!selection_edge_is_renderable(rect, 109.0));
-    }
-
-    #[test]
-    fn selection_label_shows_sample_block_and_offset() {
-        assert_eq!(
-            format_sample_block_label(2_049, 1_024, true),
-            "s: 2,049\nb: 2 + 1"
-        );
-        assert_eq!(format_sample_block_label(2_049, 1_024, false), "2,049");
     }
 }

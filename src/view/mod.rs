@@ -142,6 +142,7 @@ impl View {
             tracing::error!("{:#?}", e);
             tracing::error!("{}", e.backtrace());
         }
+
         // Render globally: pending diff may come from either sidebar or central-panel drops.
         tracks_panel::show_diff_menu(ctx, &mut self.model);
 
@@ -179,10 +180,9 @@ impl View {
                         |sample_ix| self.model.tracks.sample_ix_to_screen_x(sample_ix),
                     );
                     ui.group(|ui| {
-                        if ui
-                            .checkbox(&mut self.model.user_config.blocks.enabled, "Block size")
-                            .changed()
-                        {
+                        let mut blocks_enabled = self.model.user_config.blocks.enabled;
+                        if ui.checkbox(&mut blocks_enabled, "Block size").changed() {
+                            self.model.user_config.set_blocks_enabled(blocks_enabled);
                             self.model.user_config.save_to_storage();
                         }
                         let mut block_size = self.model.block_size;
@@ -592,22 +592,25 @@ impl View {
             });
 
             let ruler_row_width = ui.available_width().max(0.0);
-            ui.allocate_ui([ruler_row_width, ruler::HEIGHT].into(), |ui| {
-                let size = ui.available_size();
-                let size = egui::vec2(size.x.max(0.0), size.y.max(0.0));
-                ui.set_min_size(size);
+            ui.allocate_ui(
+                [ruler_row_width, ruler::height(&self.model.user_config)].into(),
+                |ui| {
+                    let size = ui.available_size();
+                    let size = egui::vec2(size.x.max(0.0), size.y.max(0.0));
+                    ui.set_min_size(size);
 
-                // Split this row at the same boundary used by every track: shared track controls
-                // on the left, and the overview/time ruler over the waveform area on the right.
-                let row_rect = ui.min_rect();
-                let columns = track::layout::TrackColumns::new(
-                    row_rect,
-                    self.model.user_config.effective_tracks_width_info(),
-                );
+                    // Split this row at the same boundary used by every track: shared track controls
+                    // on the left, and the overview/time ruler over the waveform area on the right.
+                    let row_rect = ui.min_rect();
+                    let columns = track::layout::TrackColumns::new(
+                        row_rect,
+                        self.model.user_config.effective_tracks_width_info(),
+                    );
 
-                track_sidebar_header::ui(ui, &mut self.model, columns.sidebar);
-                let _ = ruler::ui(ui, &mut self.model, columns.content);
-            });
+                    track_sidebar_header::ui(ui, &mut self.model, columns.sidebar);
+                    let _ = ruler::ui(ui, &mut self.model, columns.content);
+                },
+            );
             // self.ui_top_panel_tool_bar(ui, ctx);
 
             // ruler::ui(ui, &self.model);

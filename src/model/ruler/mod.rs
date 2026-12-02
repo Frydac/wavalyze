@@ -2,6 +2,7 @@ pub mod db_lattice;
 pub mod display_range;
 pub mod ix_lattice;
 pub mod time;
+pub mod timeline;
 pub mod util;
 pub mod value;
 pub mod value_lattice;

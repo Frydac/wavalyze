@@ -70,6 +70,12 @@ pub fn show_config(ui: &mut egui::Ui, config: &mut model::Config) {
             });
         });
         ui.group(|ui| {
+            ui.label("Timeline rulers");
+            if super::ruler::visibility_controls(ui, config) {
+                config.save_to_storage();
+            }
+        });
+        ui.group(|ui| {
             ui.label("Processing");
             ui.separator();
             ui.horizontal(|ui| {
