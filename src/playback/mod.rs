@@ -1,8 +1,9 @@
 //! Audio playback.
 //!
-//! Native only for now, through `cpal`. Step 1 of the playback plan: open the default output
-//! device and play a test tone, to prove the output path works on each platform.
+//! Native only for now, through `cpal`. So far: a debug test tone on the default output device,
+//! and the [`downmix`] module that decides which input channel goes to which output.
 
+pub mod downmix;
 #[cfg(not(target_arch = "wasm32"))]
 mod output;
 
