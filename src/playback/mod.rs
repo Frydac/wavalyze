@@ -1,9 +1,11 @@
 //! Audio playback.
 //!
 //! Native only for now, through `cpal`. So far: a debug test tone on the default output device,
-//! and the [`downmix`] module that decides which input channel goes to which output.
+//! the [`downmix`] module that decides which input channel goes to which output, and the
+//! device-free [`mixer`] that applies those wires to track buffers.
 
 pub mod downmix;
+pub mod mixer;
 #[cfg(not(target_arch = "wasm32"))]
 mod output;
 
