@@ -17,6 +17,7 @@ use anyhow::Result;
 mod block_grid;
 mod drag_drop;
 mod hover;
+pub(crate) mod playhead;
 // The geometry types are introduced separately from their rendering integration.
 #[allow(dead_code)]
 pub(super) mod layout;

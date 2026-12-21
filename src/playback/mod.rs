@@ -33,6 +33,8 @@ pub struct PlaybackConfig {
     pub fade_ms: f32,
     /// Where mono tracks (and tracks without a role) play.
     pub mono: MonoTarget,
+    /// Page the view along when the playhead leaves it.
+    pub follow_playhead: bool,
 }
 
 impl Default for PlaybackConfig {
@@ -40,6 +42,7 @@ impl Default for PlaybackConfig {
         Self {
             fade_ms: 5.0,
             mono: MonoTarget::default(),
+            follow_playhead: true,
         }
     }
 }
@@ -127,6 +130,12 @@ pub fn build_mixer(
     Ok(mixer)
 }
 
+/// Nearest output frame for a timeline time; negative times start at 0.
+#[cfg(not(target_arch = "wasm32"))]
+fn seconds_to_frame(seconds: f64, sample_rate: u32) -> Ix {
+    (seconds * f64::from(sample_rate)).round().max(0.0) as Ix
+}
+
 /// Owns the audio output streams. Dropping a stream stops it.
 #[derive(Debug, Default)]
 pub struct Playback {
@@ -146,8 +155,6 @@ struct Active {
     engine: engine::Engine,
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
-    /// Buffers of the current mixer, to tell whether a new request plays the same content.
-    buffers: Vec<Arc<BufferE>>,
     end: Ix,
 }
 
@@ -192,6 +199,33 @@ impl Playback {
         return None;
     }
 
+    /// Playhead in seconds on the timeline, while a stream is open.
+    pub fn position_seconds(&self) -> Option<f64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self
+            .active
+            .as_ref()
+            .map(|a| a.engine.position() as f64 / f64::from(a.stream.sample_rate));
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
+    /// Move the playhead while playing (with a fade). Does nothing when not playing.
+    pub fn seek_seconds(&mut self, seconds: f64) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active
+            && active.engine.is_playing()
+        {
+            let frame = seconds_to_frame(seconds, active.stream.sample_rate);
+            if frame < active.end {
+                active.engine.send(engine::Command::Seek(frame))?;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = seconds;
+        Ok(())
+    }
+
     pub fn pause(&mut self) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
@@ -200,9 +234,8 @@ impl Playback {
         Ok(())
     }
 
-    /// Play the request. The same content resumes where it paused (or restarts at the end);
-    /// different content starts at timeline index 0.
-    pub fn play(&mut self, request: PlayRequest) -> Result<()> {
+    /// Play the request from `start_seconds` on the timeline, or from 0 when that is past the end.
+    pub fn play(&mut self, request: PlayRequest, start_seconds: f64) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if self
@@ -225,7 +258,6 @@ impl Playback {
                     stream,
                     engine,
                     wanted_rate: request.sample_rate,
-                    buffers: Vec::new(),
                     end: 0,
                 });
             }
@@ -240,22 +272,14 @@ impl Playback {
             active
                 .engine
                 .send(engine::Command::SetFadeFrames(fade_frames))?;
-            let buffers: Vec<_> = request.tracks.iter().map(|t| t.buffer.clone()).collect();
-            let same_content = buffers.len() == active.buffers.len()
-                && buffers
-                    .iter()
-                    .zip(&active.buffers)
-                    .all(|(a, b)| Arc::ptr_eq(a, b));
             let end = mixer.end();
-            let position = active.engine.position();
+            let start = seconds_to_frame(start_seconds, active.stream.sample_rate);
+            let start = if start < end { start } else { 0 };
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            if !same_content || position >= end {
-                active.engine.send(engine::Command::Seek(0))?;
-            }
+            active.engine.send(engine::Command::Seek(start))?;
             active.engine.send(engine::Command::Play)?;
-            active.buffers = buffers;
             active.end = end;
             Ok(())
         }

@@ -111,6 +111,9 @@ impl View {
             ctx.request_repaint();
         }
         self.model.playback.collect_garbage();
+        if self.model.follow_playhead() {
+            ctx.request_repaint();
+        }
         if self.model.job_mgr.pending() > 0 {
             ctx.request_repaint();
         }

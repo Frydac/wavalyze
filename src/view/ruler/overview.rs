@@ -73,6 +73,7 @@ pub(crate) fn ui(
     draw_selection(ui, model, geometry);
     handle_interaction(ui, model, geometry);
     draw_viewport(ui, model, geometry.viewport_rect);
+    draw_play_lines(ui, model, geometry);
 }
 
 fn geometry(
@@ -305,6 +306,30 @@ fn draw_viewport(ui: &mut egui::Ui, model: &model::Model, viewport_rect: egui::R
     if viewport_rect.is_positive() {
         let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
         overview::draw_viewport(ui.painter(), viewport_rect, 2, accent);
+    }
+}
+
+/// The play cursor and, while playing, the playhead, as in the tracks.
+fn draw_play_lines(ui: &egui::Ui, model: &model::Model, geometry: Geometry) {
+    use crate::view::track::playhead::{PLAY_CURSOR_COLOR, PLAYHEAD_COLOR};
+    let line = |seconds: f64, width: f32, color: egui::Color32| {
+        if !(0.0..=geometry.total_duration_s).contains(&seconds) {
+            return;
+        }
+        let x = time_to_overview_x(seconds, geometry.total_duration_s, geometry.inner_rect);
+        let rect = geometry.inner_rect;
+        let top = ui
+            .painter()
+            .round_pos_to_pixel_center(egui::pos2(x, rect.top()));
+        let bottom = ui
+            .painter()
+            .round_pos_to_pixel_center(egui::pos2(x, rect.bottom()));
+        ui.painter()
+            .line_segment([top, bottom], egui::Stroke::new(width, color));
+    };
+    line(model.tracks.play_cursor, 1.0, PLAY_CURSOR_COLOR);
+    if let Some(playhead) = model.playhead() {
+        line(playhead, 1.5, PLAYHEAD_COLOR);
     }
 }
 

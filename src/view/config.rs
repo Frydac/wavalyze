@@ -112,6 +112,10 @@ pub fn show_config(ui: &mut egui::Ui, config: &mut model::Config) {
                         }
                     });
             });
+            changed |= ui
+                .checkbox(&mut playback.follow_playhead, "Follow playhead")
+                .on_hover_text("Page the view along when the playhead leaves it.")
+                .changed();
             if changed {
                 config.save_to_storage();
             }

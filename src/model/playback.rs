@@ -8,17 +8,56 @@ use crate::{
 };
 
 impl Model {
-    /// Pause when playing, otherwise play all tracks at the sample rate of the last clicked track.
+    /// Pause when playing (the play cursor moves to where playback stopped, so play resumes),
+    /// otherwise play all tracks from the play cursor at the sample rate of the last clicked track.
     pub fn toggle_playback(&mut self) -> Result<()> {
         self.playback.config = self.user_config.playback;
         if self.playback.is_playing() {
+            if let Some(position) = self.playback.position_seconds() {
+                self.tracks.play_cursor = position;
+            }
             return self.playback.pause();
         }
         let Some(request) = self.play_request() else {
             tracing::info!("Nothing to play");
             return Ok(());
         };
-        self.playback.play(request)
+        self.playback.play(request, self.tracks.play_cursor)
+    }
+
+    pub fn set_play_cursor(&mut self, seconds: f64) -> Result<()> {
+        self.tracks.play_cursor = seconds;
+        self.playback.seek_seconds(seconds)
+    }
+
+    /// Where the playhead is while playing, in timeline seconds.
+    pub fn playhead(&self) -> Option<f64> {
+        self.playback
+            .is_playing()
+            .then(|| self.playback.position_seconds())
+            .flatten()
+    }
+
+    /// Call once per frame: while playing, page the view along when the playhead leaves it (if
+    /// the setting is on). Returns whether playback is running, so the caller keeps repainting.
+    pub fn follow_playhead(&mut self) -> bool {
+        let Some(playhead) = self.playhead() else {
+            return false;
+        };
+        if !self.user_config.playback.follow_playhead {
+            return true;
+        }
+        let width = f64::from(self.tracks.ruler.screen_rect().width());
+        if width > 0.0 && self.tracks.time_camera.seconds_per_pixel() > 0.0 {
+            let visible = self.tracks.time_camera.time_range(width);
+            if let Some(time_start) = page_start(visible, playhead) {
+                self.tracks.time_camera.time_start = time_start;
+                if let Err(e) = self.tracks.update_tracks_to_camera(&self.audio) {
+                    tracing::warn!("Following the playhead: {e:#}");
+                }
+            }
+        }
+        true
     }
 
     /// All tracks, in track order. The last clicked track (or the first track when none was
@@ -72,6 +111,25 @@ impl Model {
             sample_rate,
             tracks,
         })
+    }
+}
+
+/// The new view start when `playhead` is outside `visible`: the playhead goes to the left edge, so a
+/// page of audio follows. `None` when it is visible.
+fn page_start(visible: std::ops::Range<f64>, playhead: f64) -> Option<f64> {
+    (!visible.contains(&playhead)).then_some(playhead)
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::page_start;
+
+    #[test]
+    fn pages_only_when_the_playhead_leaves_the_view() {
+        assert_eq!(page_start(1.0..2.0, 1.5), None);
+        assert_eq!(page_start(1.0..2.0, 1.0), None);
+        assert_eq!(page_start(1.0..2.0, 2.0), Some(2.0));
+        assert_eq!(page_start(1.0..2.0, 0.5), Some(0.5));
     }
 }
 

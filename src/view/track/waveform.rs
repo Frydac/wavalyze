@@ -15,7 +15,7 @@ use crate::{
     },
     rect::Rect,
     view::{
-        track::{hover, selection},
+        track::{hover, playhead, selection},
         util::rpc,
         value_ruler2::NR_PIXELS_PER_VALUE_TICK,
     },
@@ -68,6 +68,10 @@ pub fn ui_waveform_canvas(
         rectangle_zoom_owns_pointer,
         theme_colors,
     );
+    if !rectangle_zoom_owns_pointer {
+        playhead::handle_click(ui, model, &waveform_response);
+    }
+    playhead::draw(ui, model, rect);
     if let Some(zoom_rect) = rectangle_zoom_rect {
         ui.painter().rect(
             zoom_rect,

@@ -133,10 +133,13 @@ fn plays_on_the_device_and_moves_the_playhead() {
         .collect();
     let mut playback = Playback::default();
     playback
-        .play(PlayRequest {
-            sample_rate: rate,
-            tracks: vec![track(&sine, None)],
-        })
+        .play(
+            PlayRequest {
+                sample_rate: rate,
+                tracks: vec![track(&sine, None)],
+            },
+            0.0,
+        )
         .expect("playback starts");
     std::thread::sleep(std::time::Duration::from_millis(250));
     let position = playback.position().expect("stream is open");

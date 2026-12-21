@@ -220,8 +220,10 @@ pub enum Action {
     // Playback
     /// Start or stop the debug test tone on the default output device.
     SetTestTone(bool),
-    /// Pause, or play the file of the last clicked track.
+    /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
+    /// Set the play cursor (timeline seconds); while playing, playback jumps there.
+    SetPlayCursor(f64),
 
     // Selection and hover
     /// Update the shared sample-range selection.
@@ -438,6 +440,11 @@ impl Action {
             Action::TogglePlayback => {
                 // Logged, not returned, for the same reason as the test tone.
                 if let Err(e) = model.toggle_playback() {
+                    tracing::warn!("Playback: {e:#}");
+                }
+            }
+            Action::SetPlayCursor(seconds) => {
+                if let Err(e) = model.set_play_cursor(seconds) {
                     tracing::warn!("Playback: {e:#}");
                 }
             }
