@@ -21,10 +21,10 @@ impl Model {
         self.playback.play(request)
     }
 
-    /// All tracks, in track order, whose sample rate matches the last clicked track (or the first
-    /// track when none was clicked). Tracks at other rates are left out until playback can
-    /// resample. Tracks of one file form one group; a track without a file (a diff track) is its
-    /// own group. Channels marked as padding are left out.
+    /// All tracks, in track order. The last clicked track (or the first track when none was
+    /// clicked) sets the rate to open the device at; tracks at other rates are resampled. Tracks
+    /// of one file form one group; a track without a file (a diff track) is its own group.
+    /// Channels marked as padding are left out.
     pub fn play_request(&self) -> Option<PlayRequest> {
         let reference_id = self
             .tracks
@@ -35,7 +35,6 @@ impl Model {
         let sample_rate = self.tracks.get_track(reference_id)?.sample_rate;
 
         let mut tracks = Vec::new();
-        let mut skipped = 0usize;
         for (track_ix, &id) in self.tracks.tracks_order.iter().enumerate() {
             let Some(track) = self.tracks.get_track(id) else {
                 continue;
@@ -44,10 +43,6 @@ impl Model {
             let Ok(buffer) = self.audio.buffer_arc(buffer_id) else {
                 continue;
             };
-            if buffer.sample_rate() != sample_rate {
-                skipped += 1;
-                continue;
-            }
             let (role, group) = match self.files.channel_for_buffer(buffer_id) {
                 Some((file, channel)) => {
                     let interpretation = file.resolved_channel_interpretation();
@@ -72,12 +67,6 @@ impl Model {
                 offset: track.single.sample_ix_offset.round() as i64,
                 group,
             });
-        }
-        if skipped > 0 {
-            tracing::warn!(
-                "Playback leaves out {skipped} track(s) whose sample rate is not {sample_rate} Hz \
-                 (no resampling yet)"
-            );
         }
         (!tracks.is_empty()).then_some(PlayRequest {
             sample_rate,
@@ -107,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn plays_all_files_at_the_reference_rate_with_roles_from_names() {
+    fn plays_all_files_with_roles_from_names() {
         let mut model = Model::default();
         for (name, rate) in [
             ("Piece-22_2-96k-L.wav", 96_000),
@@ -125,11 +114,16 @@ mod tests {
         let roles: Vec<_> = request.tracks.iter().map(|t| t.role).collect();
         assert_eq!(
             roles,
-            vec![Some(Id::Left), Some(Id::HeightRightSurround), Some(Id::LFE)]
+            vec![
+                Some(Id::Left),
+                Some(Id::HeightRightSurround),
+                Some(Id::LFE),
+                Some(Id::Center)
+            ]
         );
         // One group per file.
         let mut groups: Vec<_> = request.tracks.iter().map(|t| t.group).collect();
         groups.dedup();
-        assert_eq!(groups.len(), 3);
+        assert_eq!(groups.len(), 4);
     }
 }

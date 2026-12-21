@@ -14,7 +14,7 @@ fn track(data: &[f32], role: Option<Id>) -> TrackInput {
     }
 }
 
-fn render(mixer: &Mixer, nr_frames: usize) -> Vec<f32> {
+fn render(mixer: &mut Mixer, nr_frames: usize) -> Vec<f32> {
     let mut out = vec![f32::NAN; nr_frames * mixer.nr_outputs];
     mixer.render(0, &mut out);
     out
@@ -26,8 +26,8 @@ fn stereo_file_without_roles_plays_left_right() {
         sample_rate: 48_000,
         tracks: vec![track(&[0.1], None), track(&[0.2], None)],
     };
-    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
-    assert_eq!(render(&mixer, 1), vec![0.1, 0.2]);
+    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.1, 0.2]);
 }
 
 #[test]
@@ -36,8 +36,8 @@ fn single_track_plays_on_both_sides() {
         sample_rate: 48_000,
         tracks: vec![track(&[0.5], None)],
     };
-    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
-    assert_eq!(render(&mixer, 1), vec![0.5, 0.5]);
+    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.5, 0.5]);
 }
 
 #[test]
@@ -49,8 +49,8 @@ fn extra_device_outputs_stay_silent() {
             track(&[0.2], Some(Id::Right)),
         ],
     };
-    let mixer = build_mixer(&request, 4, MonoTarget::LeftRight);
-    assert_eq!(render(&mixer, 1), vec![0.1, 0.2, 0.0, 0.0]);
+    let mut mixer = build_mixer(&request, 4, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.1, 0.2, 0.0, 0.0]);
 }
 
 #[test]
@@ -68,8 +68,8 @@ fn roles_are_resolved_per_group() {
         sample_rate: 48_000,
         tracks,
     };
-    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
-    let out = render(&mixer, 1);
+    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let out = render(&mut mixer, 1);
     assert!(
         (out[0] - 0.4).abs() < 1e-6 && (out[1] - 0.6).abs() < 1e-6,
         "{out:?}"
@@ -90,6 +90,27 @@ fn fade_frames_follow_the_sample_rate() {
 }
 
 #[test]
+fn tracks_at_other_rates_are_resampled_per_group() {
+    let mut buffer = crate::audio::buffer::Buffer::<f32>::new(44_100, 32);
+    buffer.data = vec![0.0; 441];
+    let slow = TrackInput {
+        buffer: Arc::new(BufferE::F32(buffer)),
+        role: None,
+        offset: 0,
+        group: 1,
+    };
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![track(&[0.0; 480], None), slow.clone(), slow],
+    };
+    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let resampled: Vec<bool> = mixer.sources.iter().map(|s| s.resampled).collect();
+    assert_eq!(resampled, vec![false, true, true]);
+    // 441 frames at 44.1 kHz last 480 frames at 48 kHz.
+    assert_eq!(mixer.end(), 480);
+}
+
+#[test]
 fn track_offset_is_kept() {
     let mut input = track(&[1.0, 2.0], None);
     input.offset = 1;
@@ -97,7 +118,7 @@ fn track_offset_is_kept() {
         sample_rate: 48_000,
         tracks: vec![input],
     };
-    let mixer = build_mixer(&request, 1, MonoTarget::LeftRight);
+    let mixer = build_mixer(&request, 1, MonoTarget::LeftRight, 48_000).unwrap();
     assert_eq!(mixer.sources[0].offset, 1);
 }
 

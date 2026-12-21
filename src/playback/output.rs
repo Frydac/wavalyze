@@ -104,8 +104,7 @@ pub struct OutputStream {
     _stream: Stream,
     pub sample_rate: u32,
     pub nr_outputs: usize,
-    /// Whether the device runs at the requested rate. Until resampling exists, a different
-    /// rate plays at the wrong speed.
+    /// Whether the device runs at the requested rate; otherwise everything is resampled.
     #[allow(dead_code)]
     pub exact_rate: bool,
     description: String,
@@ -140,9 +139,9 @@ impl OutputStream {
         if exact_rate {
             tracing::info!("Playback on default output device: {description}");
         } else {
-            tracing::warn!(
+            tracing::info!(
                 "Playback on default output device: {description}; the device does not support \
-                 {wanted_rate} Hz, so playback runs at the wrong speed (no resampling yet)"
+                 {wanted_rate} Hz, so all tracks are resampled to {sample_rate} Hz"
             );
         }
 

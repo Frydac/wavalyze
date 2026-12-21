@@ -13,6 +13,7 @@ pub mod engine;
 pub mod mixer;
 #[cfg(not(target_arch = "wasm32"))]
 mod output;
+mod resample;
 
 use std::sync::Arc;
 
@@ -66,7 +67,8 @@ pub struct TrackInput {
     pub group: usize,
 }
 
-/// What to play: tracks of one or more sources, all at `sample_rate`.
+/// What to play: tracks of one or more sources. `sample_rate` is the rate to open the device
+/// at (the clicked track's); tracks at other rates are resampled.
 #[derive(Debug, Clone)]
 pub struct PlayRequest {
     pub sample_rate: u32,
@@ -74,7 +76,13 @@ pub struct PlayRequest {
 }
 
 /// Build the mixer for a request: default stereo downmix onto the first two of `nr_outputs`.
-pub fn build_mixer(request: &PlayRequest, nr_outputs: usize, mono: MonoTarget) -> Mixer {
+/// Tracks whose buffer rate differs from `device_rate` are resampled, one resampler per group.
+pub fn build_mixer(
+    request: &PlayRequest,
+    nr_outputs: usize,
+    mono: MonoTarget,
+    device_rate: u32,
+) -> Result<Mixer> {
     let mut roles = vec![Id::Mono; request.tracks.len()];
     let mut groups: Vec<usize> = request.tracks.iter().map(|t| t.group).collect();
     groups.sort_unstable();
@@ -98,7 +106,25 @@ pub fn build_mixer(request: &PlayRequest, nr_outputs: usize, mono: MonoTarget) -
         source.offset = track.offset;
         mixer.sources.push(source);
     }
-    mixer
+    // One resampler per group and rate (a group normally has one rate: one file).
+    let mut resampled: Vec<(usize, u32, Vec<usize>)> = Vec::new();
+    for (ix, track) in request.tracks.iter().enumerate() {
+        let rate = track.buffer.sample_rate();
+        if rate == device_rate {
+            continue;
+        }
+        match resampled
+            .iter_mut()
+            .find(|(group, r, _)| *group == track.group && *r == rate)
+        {
+            Some((_, _, members)) => members.push(ix),
+            None => resampled.push((track.group, rate, vec![ix])),
+        }
+    }
+    for (_, rate, members) in resampled {
+        mixer.add_resampled_group(rate, device_rate, members)?;
+    }
+    Ok(mixer)
 }
 
 /// Owns the audio output streams. Dropping a stream stops it.
@@ -204,7 +230,12 @@ impl Playback {
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
-            let mixer = build_mixer(&request, active.stream.nr_outputs, self.config.mono);
+            let mixer = build_mixer(
+                &request,
+                active.stream.nr_outputs,
+                self.config.mono,
+                active.stream.sample_rate,
+            )?;
             let fade_frames = self.config.fade_frames(active.stream.sample_rate);
             active
                 .engine

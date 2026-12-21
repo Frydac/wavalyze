@@ -16,7 +16,7 @@ fn out_gain(output: usize, gain: f32) -> OutputGain {
     OutputGain { output, gain }
 }
 
-fn render(mixer: &Mixer, position: Ix, nr_frames: usize) -> Vec<f32> {
+fn render(mixer: &mut Mixer, position: Ix, nr_frames: usize) -> Vec<f32> {
     let mut out = vec![f32::NAN; nr_frames * mixer.nr_outputs];
     mixer.render(position, &mut out);
     out
@@ -29,7 +29,10 @@ fn one_source_to_both_outputs() {
         f32_buffer(&[0.1, 0.2, 0.3]),
         vec![out_gain(0, 1.0), out_gain(1, 0.5)],
     ));
-    assert_eq!(render(&mixer, 0, 3), vec![0.1, 0.05, 0.2, 0.1, 0.3, 0.15]);
+    assert_eq!(
+        render(&mut mixer, 0, 3),
+        vec![0.1, 0.05, 0.2, 0.1, 0.3, 0.15]
+    );
 }
 
 #[test]
@@ -43,7 +46,7 @@ fn sources_are_summed() {
         f32_buffer(&[0.5, -0.5]),
         vec![out_gain(0, 1.0)],
     ));
-    assert_eq!(render(&mixer, 0, 2), vec![0.75, -0.25]);
+    assert_eq!(render(&mut mixer, 0, 2), vec![0.75, -0.25]);
 }
 
 #[test]
@@ -52,8 +55,11 @@ fn silence_outside_the_buffer() {
     mixer
         .sources
         .push(Source::new(f32_buffer(&[1.0, 2.0]), vec![out_gain(0, 1.0)]));
-    assert_eq!(render(&mixer, -2, 6), vec![0.0, 0.0, 1.0, 2.0, 0.0, 0.0]);
-    assert_eq!(render(&mixer, 10, 2), vec![0.0, 0.0]);
+    assert_eq!(
+        render(&mut mixer, -2, 6),
+        vec![0.0, 0.0, 1.0, 2.0, 0.0, 0.0]
+    );
+    assert_eq!(render(&mut mixer, 10, 2), vec![0.0, 0.0]);
 }
 
 #[test]
@@ -63,7 +69,7 @@ fn offset_follows_the_track_convention() {
     let mut source = Source::new(f32_buffer(&[1.0, 2.0, 3.0]), vec![out_gain(0, 1.0)]);
     source.offset = 1;
     mixer.sources.push(source);
-    assert_eq!(render(&mixer, 0, 3), vec![2.0, 3.0, 0.0]);
+    assert_eq!(render(&mut mixer, 0, 3), vec![2.0, 3.0, 0.0]);
 }
 
 #[test]
@@ -75,7 +81,7 @@ fn integer_buffers_are_normalised() {
         Arc::new(BufferE::I16(buffer)),
         vec![out_gain(0, 1.0)],
     ));
-    assert_eq!(render(&mixer, 0, 3), vec![-1.0, 0.0, 0.5]);
+    assert_eq!(render(&mut mixer, 0, 3), vec![-1.0, 0.0, 0.5]);
 }
 
 #[test]
@@ -85,7 +91,7 @@ fn source_and_master_gain_multiply() {
     source.gain = 0.5;
     mixer.sources.push(source);
     mixer.master_gain = 2.0;
-    assert_eq!(render(&mixer, 0, 1), vec![0.5]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![0.5]);
 }
 
 #[test]
@@ -96,17 +102,17 @@ fn mute_and_solo() {
             .sources
             .push(Source::new(f32_buffer(&[value]), vec![out_gain(0, 1.0)]));
     }
-    assert_eq!(render(&mixer, 0, 1), vec![7.0]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![7.0]);
 
     mixer.sources[0].mute = true;
-    assert_eq!(render(&mixer, 0, 1), vec![6.0]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![6.0]);
 
     mixer.sources[2].solo = true;
-    assert_eq!(render(&mixer, 0, 1), vec![4.0]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![4.0]);
 
     // A muted solo does not silence the others.
     mixer.sources[2].mute = true;
-    assert_eq!(render(&mixer, 0, 1), vec![2.0]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![2.0]);
 }
 
 #[test]
@@ -116,7 +122,7 @@ fn outputs_beyond_the_mixer_are_ignored() {
         f32_buffer(&[1.0]),
         vec![out_gain(0, 1.0), out_gain(3, 1.0)],
     ));
-    assert_eq!(render(&mixer, 0, 1), vec![1.0]);
+    assert_eq!(render(&mut mixer, 0, 1), vec![1.0]);
 }
 
 #[test]
@@ -140,7 +146,7 @@ fn five_one_downmix_end_to_end() {
             output_gains_for_input(&wires, input),
         ));
     }
-    let out = render(&mixer, 0, 1);
+    let out = render(&mut mixer, 0, 1);
     let m3 = crate::playback::downmix::MINUS_3_DB;
     let expected = [0.1 + m3 * (0.3 + 0.4), 0.2 + m3 * (0.3 + 0.5)];
     for (got, want) in out.iter().zip(expected) {
