@@ -134,24 +134,25 @@ fn plays_on_the_device_and_moves_the_playhead() {
     let mut playback = Playback::default();
     playback
         .play(
+            &PlaybackConfig::default(),
             PlayRequest {
                 sample_rate: rate,
                 tracks: vec![track(&sine, None)],
             },
             0.0,
             None,
-            None,
+            &Transport::default(),
         )
         .expect("playback starts");
     std::thread::sleep(std::time::Duration::from_millis(250));
-    let position = playback.position().expect("stream is open");
-    assert!(position > 0, "playhead did not move");
+    let position = playback.position_seconds().expect("stream is open");
+    assert!(position > 0.0, "playhead did not move");
     assert!(playback.is_playing());
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(
         !playback.is_playing(),
         "stops at the end, position {:?}",
-        playback.position()
+        playback.position_seconds()
     );
 }
 

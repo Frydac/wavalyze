@@ -137,6 +137,7 @@ impl View {
         if shortcuts::dispatch_shortcuts(
             ctx,
             &self.model.tracks,
+            &self.model.transport,
             &self.model.user_config.shortcuts,
             &mut self.model.actions,
         ) {

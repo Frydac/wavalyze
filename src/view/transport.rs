@@ -22,14 +22,14 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
         model.actions.push(Action::TogglePlayback);
     }
     if ui
-        .selectable_label(model.playback.looping, "🔁")
+        .selectable_label(model.transport.looping, "🔁")
         .on_hover_text("Loop the loop region, or everything without one (L)")
         .clicked()
     {
         model.actions.push(Action::ToggleLoop);
     }
     if ui
-        .add_enabled(model.play_region().is_some(), egui::Button::new("⬌"))
+        .add_enabled(model.selection_seconds().is_some(), egui::Button::new("⬌"))
         .on_hover_text("Set the loop region to the selection (Shift+L)")
         .on_disabled_hover_text("Set the loop region to the selection (Shift+L): select first")
         .clicked()
@@ -37,7 +37,10 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
         model.actions.push(Action::SetLoopToSelection);
     }
     if ui
-        .add_enabled(model.tracks.loop_region.is_some(), egui::Button::new("🗙"))
+        .add_enabled(
+            model.transport.loop_region.is_some(),
+            egui::Button::new("🗙"),
+        )
         .on_hover_text("Clear the loop region; loop then repeats everything (Esc)")
         .clicked()
     {
@@ -46,7 +49,10 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
 
     let (seconds, what) = match model.playhead() {
         Some(playhead) => (playhead, "Playhead"),
-        None => (model.tracks.play_cursor, "Play cursor (where play starts)"),
+        None => (
+            model.transport.play_cursor,
+            "Play cursor (where play starts)",
+        ),
     };
     ui.separator();
     ui.monospace(format_time(seconds)).on_hover_text(what);

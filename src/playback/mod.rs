@@ -226,6 +226,17 @@ pub fn start_position(cursor: f64, region: Option<&Range<f64>>, end: f64) -> f64
     }
 }
 
+/// Where and what to play: the transport state, owned by the model (one copy; the engine gets
+/// what it needs per play). Times in timeline seconds. Not saved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Transport {
+    /// The start marker: where play starts.
+    pub play_cursor: f64,
+    /// What loop repeats, set from the selection on purpose; `None` loops everything.
+    pub loop_region: Option<Range<f64>>,
+    pub looping: bool,
+}
+
 /// Owns the audio output streams. Dropping a stream stops it.
 #[derive(Debug, Default)]
 pub struct Playback {
@@ -233,10 +244,6 @@ pub struct Playback {
     test_tone: Option<output::TestTone>,
     #[cfg(not(target_arch = "wasm32"))]
     active: Option<Active>,
-    /// Copied from the user config by the model before each play.
-    pub config: PlaybackConfig,
-    /// Repeat the region (or everything when there is none). Not saved.
-    pub looping: bool,
     /// Gain on all outputs in dB. Not saved. Set with [`Self::set_master_gain_db`].
     master_gain_db: f32,
 }
@@ -249,10 +256,9 @@ struct Active {
     engine: engine::Engine,
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
-    end: Ix,
-    /// The selection when play started: played (and stopped at its end) with loop off.
+    /// What the engine was given, in frames, so the loop can be switched while playing: the
+    /// selection the play started in (stops playback with loop off) and the loop region.
     selection: Option<engine::Region>,
-    /// Repeated with loop on; everything when `None`.
     loop_region: Option<engine::Region>,
 }
 
@@ -292,14 +298,6 @@ impl Playback {
         return false;
     }
 
-    /// Playhead on the timeline, while a stream is open.
-    pub fn position(&self) -> Option<Ix> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().map(|a| a.engine.position());
-        #[cfg(target_arch = "wasm32")]
-        return None;
-    }
-
     /// Playhead in seconds on the timeline, while a stream is open.
     pub fn position_seconds(&self) -> Option<f64> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -311,10 +309,9 @@ impl Playback {
         return None;
     }
 
-    /// Set looping and the loop region (timeline seconds; `None` loops everything), also for
-    /// the running playback. With loop off it goes back to the selection it started with.
+    /// Give the running playback a new loop flag and loop region (timeline seconds; `None`
+    /// loops everything). With loop off it goes back to the selection it started in.
     pub fn set_loop(&mut self, looping: bool, loop_region: Option<Range<f64>>) -> Result<()> {
-        self.looping = looping;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active.loop_region = loop_region.map(|r| to_region(r, active.stream.sample_rate));
@@ -324,7 +321,7 @@ impl Playback {
             })?;
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = loop_region;
+        let _ = (looping, loop_region);
         Ok(())
     }
 
@@ -426,42 +423,42 @@ impl Playback {
         Ok(())
     }
 
-    /// Play the request from exactly `start_seconds` on the timeline (all times in seconds; choose
-    /// it with [`start_position`]). With loop off and a `selection`, playback stops at the
-    /// selection end; with loop on it repeats `loop_region`, or everything without one.
+    /// Play the request from exactly `start_seconds` on the timeline (all times in seconds; the
+    /// model chooses it with [`start_position`]). With loop off and a `selection`, playback stops
+    /// at the selection end; with `looping` it repeats `loop_region`, or everything without one.
     pub fn play(
         &mut self,
+        config: &PlaybackConfig,
         request: PlayRequest,
         start_seconds: f64,
         selection: Option<Range<f64>>,
-        loop_region: Option<Range<f64>>,
+        transport: &Transport,
     ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let wanted_rate = self.config.output.sample_rate.for_file(request.sample_rate);
-            if self.active.as_ref().is_none_or(|a| {
-                a.wanted_rate != wanted_rate || a.stream.output != self.config.output
-            }) {
+            let looping = transport.looping;
+            let wanted_rate = config.output.sample_rate.for_file(request.sample_rate);
+            if self
+                .active
+                .as_ref()
+                .is_none_or(|a| a.wanted_rate != wanted_rate || a.stream.output != config.output)
+            {
                 // Drop the old stream first: some devices allow only one.
                 self.active = None;
                 let (engine, stream) = {
                     let mut engine = None;
-                    let stream = output::OutputStream::open(
-                        &self.config.output,
-                        wanted_rate,
-                        |nr_outputs| {
+                    let stream =
+                        output::OutputStream::open(&config.output, wanted_rate, |nr_outputs| {
                             let (e, callback) = engine::new(nr_outputs);
                             engine = Some(e);
                             callback
-                        },
-                    )?;
+                        })?;
                     (engine.expect("open calls make_callback"), stream)
                 };
                 self.active = Some(Active {
                     stream,
                     engine,
                     wanted_rate,
-                    end: 0,
                     selection: None,
                     loop_region: None,
                 });
@@ -475,35 +472,32 @@ impl Playback {
             let mixer = build_mixer(
                 &request,
                 active.stream.nr_outputs,
-                self.config.mono,
+                config.mono,
                 active.stream.sample_rate,
             )?;
-            let fade_frames = self.config.fade_frames(active.stream.sample_rate);
+            let fade_frames = config.fade_frames(active.stream.sample_rate);
             active
                 .engine
                 .send(engine::Command::SetFadeFrames(fade_frames))?;
-            let end = mixer.end();
             let rate = active.stream.sample_rate;
             active.selection = selection.map(|r| to_region(r, rate));
-            active.loop_region = loop_region.map(|r| to_region(r, rate));
-            let region = playing_region(self.looping, active.selection, active.loop_region);
+            active.loop_region = transport.loop_region.clone().map(|r| to_region(r, rate));
+            let region = playing_region(looping, active.selection, active.loop_region);
             // The model chose the start (see `start_position`); play exactly there.
             let start = seconds_to_frame(start_seconds, rate);
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            active.engine.send(engine::Command::SetRegion {
-                region,
-                looping: self.looping,
-            })?;
+            active
+                .engine
+                .send(engine::Command::SetRegion { region, looping })?;
             active.engine.send(engine::Command::Seek(start))?;
             active.engine.send(engine::Command::Play)?;
-            active.end = end;
             Ok(())
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = request;
+            let _ = (config, request, start_seconds, selection, transport);
             anyhow::bail!("playback is not supported in the web build yet")
         }
     }

@@ -9,24 +9,21 @@ use crate::{
 
 impl Model {
     /// Pause when playing (the play cursor stays where play started, unless the setting moves it to
-    /// where playback stopped),
-    /// otherwise play all tracks at the sample rate of the last clicked track, from the play cursor.
-    /// Loop on repeats the loop region (or everything); loop off with a selection stops at its
-    /// end. A cursor outside the region that plays starts at the region start.
+    /// where playback stopped); otherwise play all tracks at the sample rate of the last clicked
+    /// track, from the play cursor (see [`Self::play_from`] for loops and the selection).
     pub fn toggle_playback(&mut self) -> Result<()> {
-        self.playback.config = self.user_config.playback.clone();
         if self.playback.is_playing() {
             if self.user_config.playback.pause_moves_cursor
                 && let Some(position) = self.playback.position_seconds()
             {
-                self.tracks.play_cursor = position;
+                self.transport.play_cursor = position;
             }
             return self.playback.pause();
         }
         // Play from the marker; it moves to where play really starts (e.g. the loop start when
         // it is outside the loop), so marker and playback never disagree.
-        if let Some(start) = self.play_from(self.tracks.play_cursor)? {
-            self.tracks.play_cursor = start;
+        if let Some(start) = self.play_from(self.transport.play_cursor)? {
+            self.transport.play_cursor = start;
         }
         Ok(())
     }
@@ -41,14 +38,19 @@ impl Model {
             return Ok(None);
         };
         let end = request.end_seconds();
-        let loop_region = self.tracks.loop_region.clone();
-        let start = if self.playback.looping {
-            start_position(wanted, loop_region.as_ref(), end)
+        let start = if self.transport.looping {
+            start_position(wanted, self.transport.loop_region.as_ref(), end)
         } else {
             start_position(wanted, None, end)
         };
-        let selection = self.play_region().filter(|s| s.contains(&start));
-        self.playback.play(request, start, selection, loop_region)?;
+        let selection = self.selection_seconds().filter(|s| s.contains(&start));
+        self.playback.play(
+            &self.user_config.playback,
+            request,
+            start,
+            selection,
+            &self.transport,
+        )?;
         Ok(Some(start))
     }
 
@@ -68,7 +70,6 @@ impl Model {
             .flatten();
         self.playback.close();
         if let Some(position) = resume_at {
-            self.playback.config = self.user_config.playback.clone();
             // Resuming is not a new start: the marker stays.
             if let Err(e) = self.play_from(position) {
                 tracing::warn!("Playback on the new output: {e:#}");
@@ -80,40 +81,45 @@ impl Model {
     /// changed or the cursor is outside it, so play starts there; otherwise (e.g. a pause inside
     /// the selection, then dragging its end) the cursor stays. While playing it never moves.
     pub fn set_selection(&mut self, selection: SelectionInfoE) {
-        let old_start = self.play_region().map(|r| r.start);
+        let old_start = self.selection_seconds().map(|r| r.start);
         self.tracks.selection_info = selection;
         if !self.playback.is_playing()
-            && let Some(region) = self.play_region()
-            && (old_start != Some(region.start) || !region.contains(&self.tracks.play_cursor))
+            && let Some(region) = self.selection_seconds()
+            && (old_start != Some(region.start) || !region.contains(&self.transport.play_cursor))
         {
-            self.tracks.play_cursor = region.start;
+            self.transport.play_cursor = region.start;
         }
     }
 
     pub fn toggle_loop(&mut self) -> Result<()> {
+        self.transport.looping = !self.transport.looping;
+        self.send_loop()
+    }
+
+    /// Give the running playback the current loop flag and region.
+    fn send_loop(&mut self) -> Result<()> {
         self.playback
-            .set_loop(!self.playback.looping, self.tracks.loop_region.clone())
+            .set_loop(self.transport.looping, self.transport.loop_region.clone())
     }
 
     /// Make the selection the loop region; does nothing without a selection.
     pub fn set_loop_to_selection(&mut self) -> Result<()> {
-        let Some(region) = self.play_region() else {
+        let Some(region) = self.selection_seconds() else {
             return Ok(());
         };
-        self.tracks.loop_region = Some(region);
-        self.playback
-            .set_loop(self.playback.looping, self.tracks.loop_region.clone())
+        self.transport.loop_region = Some(region);
+        self.send_loop()
     }
 
     /// Loop everything again.
     pub fn clear_loop(&mut self) -> Result<()> {
-        self.tracks.loop_region = None;
-        self.playback.set_loop(self.playback.looping, None)
+        self.transport.loop_region = None;
+        self.send_loop()
     }
 
     /// The selection in timeline seconds, when it is longer than one sample (a click makes a
     /// one-sample selection).
-    pub fn play_region(&self) -> Option<std::ops::Range<f64>> {
+    pub fn selection_seconds(&self) -> Option<std::ops::Range<f64>> {
         let SelectionInfoE::IsSelected(selection) = self.tracks.selection_info else {
             return None;
         };
@@ -127,7 +133,7 @@ impl Model {
 
     /// Set where the next play starts; playback that is running goes on.
     pub fn set_play_cursor(&mut self, seconds: f64) {
-        self.tracks.play_cursor = seconds;
+        self.transport.play_cursor = seconds;
     }
 
     /// Where the playhead is while playing, in timeline seconds.
@@ -245,22 +251,22 @@ mod selection_tests {
             .tracks
             .add_track_to_end(buffer_id, 1000, &Default::default())
             .unwrap();
-        model.tracks.play_cursor = 3.0;
+        model.transport.play_cursor = 3.0;
         model.set_selection(selection(500, 1500));
-        assert_eq!(model.tracks.play_cursor, 0.5);
+        assert_eq!(model.transport.play_cursor, 0.5);
         // A pause inside the selection moves the cursor; the same selection keeps it.
-        model.tracks.play_cursor = 1.2;
+        model.transport.play_cursor = 1.2;
         model.set_selection(selection(500, 1500));
-        assert_eq!(model.tracks.play_cursor, 1.2);
+        assert_eq!(model.transport.play_cursor, 1.2);
         // Moving only the end keeps it; moving the start resets it.
         model.set_selection(selection(500, 2000));
-        assert_eq!(model.tracks.play_cursor, 1.2);
+        assert_eq!(model.transport.play_cursor, 1.2);
         model.set_selection(selection(600, 2000));
-        assert_eq!(model.tracks.play_cursor, 0.6);
-        model.tracks.play_cursor = 1.2;
+        assert_eq!(model.transport.play_cursor, 0.6);
+        model.transport.play_cursor = 1.2;
         // A click (one sample) does not.
         model.set_selection(selection(3000, 3001));
-        assert_eq!(model.tracks.play_cursor, 1.2);
+        assert_eq!(model.transport.play_cursor, 1.2);
     }
 }
 
@@ -290,19 +296,19 @@ mod loop_tests {
         };
         select(&mut model, 500, 1500);
         assert_eq!(
-            model.tracks.loop_region, None,
+            model.transport.loop_region, None,
             "selecting alone does not loop"
         );
         model.set_loop_to_selection().unwrap();
-        assert_eq!(model.tracks.loop_region, Some(0.5..1.5));
+        assert_eq!(model.transport.loop_region, Some(0.5..1.5));
         select(&mut model, 2000, 3000);
-        assert_eq!(model.tracks.loop_region, Some(0.5..1.5), "kept");
+        assert_eq!(model.transport.loop_region, Some(0.5..1.5), "kept");
         model.toggle_loop().unwrap();
-        assert!(model.playback.looping);
-        assert_eq!(model.tracks.loop_region, Some(0.5..1.5));
+        assert!(model.transport.looping);
+        assert_eq!(model.transport.loop_region, Some(0.5..1.5));
         model.clear_loop().unwrap();
-        assert_eq!(model.tracks.loop_region, None);
-        assert!(model.playback.looping, "loop stays on, now for everything");
+        assert_eq!(model.transport.loop_region, None);
+        assert!(model.transport.looping, "loop stays on, now for everything");
     }
 }
 

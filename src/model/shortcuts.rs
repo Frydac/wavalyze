@@ -366,12 +366,13 @@ fn legacy_fill_screen_height_binding(key: &str) -> ShortcutBinding {
 pub fn dispatch_shortcuts(
     ctx: &egui::Context,
     tracks: &Tracks,
+    transport: &crate::playback::Transport,
     shortcut_config: &ShortcutConfig,
     actions: &mut Vec<Action>,
 ) -> bool {
     // Clear Loop (Esc by default) only takes the key while there is a loop region, so Esc still
     // reaches popups otherwise.
-    let has_loop = tracks.loop_region.is_some();
+    let has_loop = transport.loop_region.is_some();
     let mut open_picker_requested =
         dispatch_global_shortcuts(ctx, shortcut_config, has_loop, actions);
 
@@ -712,7 +713,13 @@ mod tests {
                         vec![focused_id],
                     );
                 });
-                super::dispatch_shortcuts(ctx, &tracks, &shortcut_config, &mut actions);
+                super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &shortcut_config,
+                    &mut actions,
+                );
             },
         );
 
@@ -741,7 +748,13 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                super::dispatch_shortcuts(ctx, &tracks, &shortcut_config, &mut actions);
+                super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &shortcut_config,
+                    &mut actions,
+                );
             },
         );
 
@@ -771,8 +784,13 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                open_picker_requested =
-                    super::dispatch_shortcuts(ctx, &tracks, &shortcut_config, &mut actions);
+                open_picker_requested = super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &shortcut_config,
+                    &mut actions,
+                );
             },
         );
 
@@ -802,7 +820,13 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                super::dispatch_shortcuts(ctx, &tracks, &shortcut_config, &mut actions);
+                super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &shortcut_config,
+                    &mut actions,
+                );
             },
         );
 
@@ -834,7 +858,13 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                super::dispatch_shortcuts(ctx, &tracks, &shortcut_config, &mut actions);
+                super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &shortcut_config,
+                    &mut actions,
+                );
             },
         );
 

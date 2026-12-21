@@ -315,7 +315,7 @@ fn draw_play_lines(ui: &egui::Ui, model: &model::Model, geometry: Geometry) {
     use crate::view::track::playhead::{
         LOOP_BAR_HEIGHT, PLAY_CURSOR_COLOR, PLAYHEAD_COLOR, loop_color,
     };
-    if let Some(region) = &model.tracks.loop_region {
+    if let Some(region) = &model.transport.loop_region {
         let total = geometry.total_duration_s;
         let rect = geometry.inner_rect;
         let left = time_to_overview_x(region.start.clamp(0.0, total), total, rect);
@@ -325,7 +325,7 @@ fn draw_play_lines(ui: &egui::Ui, model: &model::Model, geometry: Geometry) {
             (rect.bottom() - LOOP_BAR_HEIGHT)..=rect.bottom(),
         );
         ui.painter()
-            .rect_filled(bar, 0.0, loop_color(model.playback.looping));
+            .rect_filled(bar, 0.0, loop_color(model.transport.looping));
     }
     let line = |seconds: f64, width: f32, color: egui::Color32| {
         if !(0.0..=geometry.total_duration_s).contains(&seconds) {
@@ -342,7 +342,7 @@ fn draw_play_lines(ui: &egui::Ui, model: &model::Model, geometry: Geometry) {
         ui.painter()
             .line_segment([top, bottom], egui::Stroke::new(width, color));
     };
-    line(model.tracks.play_cursor, 1.0, PLAY_CURSOR_COLOR);
+    line(model.transport.play_cursor, 1.0, PLAY_CURSOR_COLOR);
     if let Some(playhead) = model.playhead() {
         line(playhead, 1.5, PLAYHEAD_COLOR);
     }

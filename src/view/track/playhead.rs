@@ -52,7 +52,7 @@ pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
         ui,
         model,
         rect,
-        model.tracks.play_cursor,
+        model.transport.play_cursor,
         1.0,
         PLAY_CURSOR_COLOR,
     );
@@ -63,14 +63,14 @@ pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
 
 /// The loop region as a bar along the top of the waveform, with lines at its edges.
 fn draw_loop(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
-    let Some(region) = &model.tracks.loop_region else {
+    let Some(region) = &model.transport.loop_region else {
         return;
     };
     let screen = *model.tracks.ruler.screen_rect();
     let camera = &model.tracks.time_camera;
     let left = camera.time_to_screen_x(region.start, screen);
     let right = camera.time_to_screen_x(region.end, screen);
-    let color = loop_color(model.playback.looping);
+    let color = loop_color(model.transport.looping);
     let bar = egui::Rect::from_x_y_ranges(
         left.max(rect.left())..=right.min(rect.right()),
         rect.top()..=(rect.top() + LOOP_BAR_HEIGHT).min(rect.bottom()),

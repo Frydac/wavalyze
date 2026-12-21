@@ -86,6 +86,8 @@ pub struct Model {
     pub pending_track_diff: Option<pending_track_diff::PendingTrackDiff>,
     /// Audio output (native only for now).
     pub playback: crate::playback::Playback,
+    /// Start marker, loop region and loop flag (the one copy).
+    pub transport: crate::playback::Transport,
 }
 
 impl Default for Model {
@@ -108,6 +110,7 @@ impl Default for Model {
             pending_drop_choice: None,
             pending_track_diff: None,
             playback: crate::playback::Playback::default(),
+            transport: crate::playback::Transport::default(),
         }
     }
 }
