@@ -102,8 +102,6 @@ where
 /// An open output stream on the default device, driven by an engine [`Callback`].
 pub struct OutputStream {
     _stream: Stream,
-    // NOTE: read once resampling (plan step 6) and the settings window (step 10) exist.
-    #[allow(dead_code)]
     pub sample_rate: u32,
     pub nr_outputs: usize,
     /// Whether the device runs at the requested rate. Until resampling exists, a different

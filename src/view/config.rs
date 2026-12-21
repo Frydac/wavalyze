@@ -76,6 +76,47 @@ pub fn show_config(ui: &mut egui::Ui, config: &mut model::Config) {
             }
         });
         ui.group(|ui| {
+            ui.label("Playback");
+            ui.separator();
+            let playback = &mut config.playback;
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label("Fade")
+                    .on_hover_text("Fade in and out at start, stop and seek, to avoid clicks.");
+                changed |= ui
+                    .add(
+                        egui::DragValue::new(&mut playback.fade_ms)
+                            .speed(0.5)
+                            .range(0.0..=crate::playback::PlaybackConfig::MAX_FADE_MS)
+                            .suffix(" ms"),
+                    )
+                    .on_hover_text("0 switches instantly (clicks). Applies from the next play.")
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                use crate::playback::downmix::MonoTarget;
+                ui.label("Mono plays on").on_hover_text(
+                    "Tracks with the Mono role, and tracks without a role.",
+                );
+                let label = |target: MonoTarget| match target {
+                    MonoTarget::LeftRight => "L and R",
+                    MonoTarget::CenterWhenAvailable => "C when the output has one",
+                };
+                egui::ComboBox::from_id_salt("playback_mono_target")
+                    .selected_text(label(playback.mono))
+                    .show_ui(ui, |ui| {
+                        for target in [MonoTarget::LeftRight, MonoTarget::CenterWhenAvailable] {
+                            changed |= ui
+                                .selectable_value(&mut playback.mono, target, label(target))
+                                .changed();
+                        }
+                    });
+            });
+            if changed {
+                config.save_to_storage();
+            }
+        });
+        ui.group(|ui| {
             ui.label("Processing");
             ui.separator();
             ui.horizontal(|ui| {

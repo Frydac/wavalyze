@@ -10,6 +10,7 @@ use crate::{
 impl Model {
     /// Pause when playing, otherwise play all tracks at the sample rate of the last clicked track.
     pub fn toggle_playback(&mut self) -> Result<()> {
+        self.playback.config = self.user_config.playback;
         if self.playback.is_playing() {
             return self.playback.pause();
         }

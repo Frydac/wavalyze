@@ -24,6 +24,35 @@ use self::{
 };
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
 
+/// User settings for playback, stored with the app config.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct PlaybackConfig {
+    /// Fade at start, stop and seek, to avoid clicks. 0 switches instantly.
+    pub fade_ms: f32,
+    /// Where mono tracks (and tracks without a role) play.
+    pub mono: MonoTarget,
+}
+
+impl Default for PlaybackConfig {
+    fn default() -> Self {
+        Self {
+            fade_ms: 5.0,
+            mono: MonoTarget::default(),
+        }
+    }
+}
+
+impl PlaybackConfig {
+    pub const MAX_FADE_MS: f32 = 100.0;
+
+    /// The fade length in frames at `sample_rate`.
+    pub fn fade_frames(&self, sample_rate: u32) -> u32 {
+        let ms = self.fade_ms.clamp(0.0, Self::MAX_FADE_MS);
+        (f64::from(ms) * f64::from(sample_rate) / 1000.0).round() as u32
+    }
+}
+
 /// One track to play.
 #[derive(Debug, Clone)]
 pub struct TrackInput {
@@ -79,7 +108,8 @@ pub struct Playback {
     test_tone: Option<output::TestTone>,
     #[cfg(not(target_arch = "wasm32"))]
     active: Option<Active>,
-    pub mono: MonoTarget,
+    /// Copied from the user config by the model before each play.
+    pub config: PlaybackConfig,
 }
 
 /// An open stream and the engine driving it.
@@ -174,7 +204,11 @@ impl Playback {
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
-            let mixer = build_mixer(&request, active.stream.nr_outputs, self.mono);
+            let mixer = build_mixer(&request, active.stream.nr_outputs, self.config.mono);
+            let fade_frames = self.config.fade_frames(active.stream.sample_rate);
+            active
+                .engine
+                .send(engine::Command::SetFadeFrames(fade_frames))?;
             let buffers: Vec<_> = request.tracks.iter().map(|t| t.buffer.clone()).collect();
             let same_content = buffers.len() == active.buffers.len()
                 && buffers

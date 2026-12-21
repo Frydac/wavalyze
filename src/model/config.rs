@@ -45,6 +45,7 @@ pub struct Config {
     pub track: TrackConfig,
     pub view: ViewConfig,
     pub colors: ColorPaletteSet,
+    pub playback: crate::playback::PlaybackConfig,
 }
 
 fn default_true() -> bool {
@@ -293,6 +294,7 @@ impl Default for Config {
             track: TrackConfig::default(),
             view: ViewConfig::default(),
             colors: ColorPaletteSet::default(),
+            playback: crate::playback::PlaybackConfig::default(),
         }
     }
 }

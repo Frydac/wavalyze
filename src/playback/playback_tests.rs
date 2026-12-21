@@ -77,6 +77,19 @@ fn roles_are_resolved_per_group() {
 }
 
 #[test]
+fn fade_frames_follow_the_sample_rate() {
+    let config = PlaybackConfig::default();
+    assert_eq!(config.fade_ms, 5.0);
+    assert_eq!(config.fade_frames(48_000), 240);
+    assert_eq!(config.fade_frames(96_000), 480);
+    let off = PlaybackConfig {
+        fade_ms: 0.0,
+        ..config
+    };
+    assert_eq!(off.fade_frames(48_000), 0);
+}
+
+#[test]
 fn track_offset_is_kept() {
     let mut input = track(&[1.0, 2.0], None);
     input.offset = 1;
