@@ -67,6 +67,7 @@ rubato = "5.1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 notify = "8.2"
 confy = "0.5.1"
+toml = "0.8.19"
 env_logger = "0.11"
 cpal = "0.18.2"
 

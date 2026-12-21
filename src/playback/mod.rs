@@ -12,7 +12,7 @@ pub mod downmix;
 pub mod engine;
 pub mod mixer;
 #[cfg(not(target_arch = "wasm32"))]
-mod output;
+pub mod output;
 mod resample;
 
 use std::{ops::Range, sync::Arc};
@@ -26,7 +26,7 @@ use self::{
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
 
 /// User settings for playback, stored with the app config.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct PlaybackConfig {
     /// Fade at start, stop and seek, to avoid clicks. 0 switches instantly.
@@ -38,6 +38,42 @@ pub struct PlaybackConfig {
     /// Pause moves the play cursor to where playback stopped, so play resumes there. Off (the
     /// default): the cursor stays where play started, so play/pause/play repeats the same part.
     pub pause_moves_cursor: bool,
+    /// Which device to play on, and how.
+    pub output: OutputConfig,
+}
+
+/// The output device and stream settings. `None` fields mean automatic.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct OutputConfig {
+    /// Audio host (e.g. ALSA, CoreAudio, WASAPI); the system default when `None`.
+    pub host: Option<String>,
+    /// Device id as cpal writes it (e.g. `alsa:default`); the host default when `None`.
+    pub device: Option<String>,
+    pub sample_rate: OutputRate,
+    /// Output channels to open; stereo when the device has it, when `None`.
+    pub channels: Option<u16>,
+    /// Device buffer in frames; the default when `None` (see `output::buffer_frames`).
+    pub buffer_frames: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum OutputRate {
+    /// The rate of the clicked track's file; files at other rates are resampled.
+    #[default]
+    FollowFile,
+    /// Always this rate; files at other rates are resampled.
+    Fixed(u32),
+}
+
+impl OutputRate {
+    /// The rate to open the device at for a file at `file_rate`.
+    pub fn for_file(self, file_rate: u32) -> u32 {
+        match self {
+            Self::FollowFile => file_rate,
+            Self::Fixed(rate) => rate,
+        }
+    }
 }
 
 impl Default for PlaybackConfig {
@@ -47,6 +83,7 @@ impl Default for PlaybackConfig {
             mono: MonoTarget::default(),
             follow_playhead: true,
             pause_moves_cursor: false,
+            output: OutputConfig::default(),
         }
     }
 }
@@ -80,6 +117,18 @@ pub struct TrackInput {
 pub struct PlayRequest {
     pub sample_rate: u32,
     pub tracks: Vec<TrackInput>,
+}
+
+impl PlayRequest {
+    /// Timeline seconds where the last track ends.
+    pub fn end_seconds(&self) -> f64 {
+        self.tracks
+            .iter()
+            .map(|t| {
+                (t.buffer.nr_samples() as f64 - t.offset as f64) / f64::from(t.buffer.sample_rate())
+            })
+            .fold(0.0, f64::max)
+    }
 }
 
 /// Build the mixer for a request: default stereo downmix onto the first two of `nr_outputs`.
@@ -145,17 +194,6 @@ fn db_to_gain(db: f32) -> f32 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Active {
-    /// The region the engine plays: the loop region when looping, else the selection.
-    fn region(&self, looping: bool) -> Option<engine::Region> {
-        if looping {
-            self.loop_region
-        } else {
-            self.selection
-        }
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn to_region(seconds: Range<f64>, sample_rate: u32) -> engine::Region {
     engine::Region {
@@ -168,6 +206,24 @@ fn to_region(seconds: Range<f64>, sample_rate: u32) -> engine::Region {
 #[cfg(not(target_arch = "wasm32"))]
 fn seconds_to_frame(seconds: f64, sample_rate: u32) -> Ix {
     (seconds * f64::from(sample_rate)).round().max(0.0) as Ix
+}
+
+/// The region that plays: the loop region when looping (`None`: everything), else the selection
+/// (`None`: to the end). The one place this rule lives; generic so it serves seconds and frames.
+pub fn playing_region<R>(looping: bool, selection: Option<R>, loop_region: Option<R>) -> Option<R> {
+    if looping { loop_region } else { selection }
+}
+
+/// Where play starts, given the play cursor: inside the region that plays it is the cursor, else
+/// the region start; without a region the cursor, or 0 when it is past the end (`end` in
+/// seconds). The model moves the play cursor to the result, so marker and playback agree.
+pub fn start_position(cursor: f64, region: Option<&Range<f64>>, end: f64) -> f64 {
+    match region {
+        Some(region) if region.contains(&cursor) => cursor,
+        Some(region) => region.start,
+        None if cursor < end => cursor,
+        None => 0.0,
+    }
 }
 
 /// Owns the audio output streams. Dropping a stream stops it.
@@ -263,13 +319,64 @@ impl Playback {
         if let Some(active) = &mut self.active {
             active.loop_region = loop_region.map(|r| to_region(r, active.stream.sample_rate));
             active.engine.send(engine::Command::SetRegion {
-                region: active.region(looping),
+                region: playing_region(looping, active.selection, active.loop_region),
                 looping,
             })?;
         }
         #[cfg(target_arch = "wasm32")]
         let _ = loop_region;
         Ok(())
+    }
+
+    /// What the open stream plays on (device, channels, rate, buffer), if one is open.
+    pub fn stream_description(&self) -> Option<&str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.active.as_ref().map(|a| a.stream.description.as_str());
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
+    /// Dropouts (buffer underruns) since the stream opened.
+    pub fn xruns(&self) -> Option<u32> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.active.as_ref().map(|a| {
+            a.stream
+                .health
+                .xruns
+                .load(std::sync::atomic::Ordering::Relaxed)
+        });
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
+    /// Sample rate of the open stream.
+    pub fn stream_sample_rate(&self) -> Option<u32> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.active.as_ref().map(|a| a.stream.sample_rate);
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
+    /// Whether a stream is open with other output settings than `output`.
+    pub fn output_differs(&self, output: &OutputConfig) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.stream.output != *output);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = output;
+            false
+        }
+    }
+
+    /// Close the output stream; the next play opens it again.
+    pub fn close(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.active = None;
+        }
     }
 
     pub fn master_gain_db(&self) -> f32 {
@@ -319,10 +426,9 @@ impl Playback {
         Ok(())
     }
 
-    /// Play the request from `start_seconds` on the timeline (all times in seconds). With loop off
-    /// and a `selection`, playback stops at the selection end; with loop on it repeats
-    /// `loop_region`, or everything without one. When the start is outside the region that
-    /// plays, playback starts at the region start; past the end, at 0.
+    /// Play the request from exactly `start_seconds` on the timeline (all times in seconds; choose
+    /// it with [`start_position`]). With loop off and a `selection`, playback stops at the
+    /// selection end; with loop on it repeats `loop_region`, or everything without one.
     pub fn play(
         &mut self,
         request: PlayRequest,
@@ -332,26 +438,29 @@ impl Playback {
     ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self
-                .active
-                .as_ref()
-                .is_none_or(|a| a.wanted_rate != request.sample_rate)
-            {
+            let wanted_rate = self.config.output.sample_rate.for_file(request.sample_rate);
+            if self.active.as_ref().is_none_or(|a| {
+                a.wanted_rate != wanted_rate || a.stream.output != self.config.output
+            }) {
                 // Drop the old stream first: some devices allow only one.
                 self.active = None;
                 let (engine, stream) = {
                     let mut engine = None;
-                    let stream = output::OutputStream::open(request.sample_rate, |nr_outputs| {
-                        let (e, callback) = engine::new(nr_outputs);
-                        engine = Some(e);
-                        callback
-                    })?;
+                    let stream = output::OutputStream::open(
+                        &self.config.output,
+                        wanted_rate,
+                        |nr_outputs| {
+                            let (e, callback) = engine::new(nr_outputs);
+                            engine = Some(e);
+                            callback
+                        },
+                    )?;
                     (engine.expect("open calls make_callback"), stream)
                 };
                 self.active = Some(Active {
                     stream,
                     engine,
-                    wanted_rate: request.sample_rate,
+                    wanted_rate,
                     end: 0,
                     selection: None,
                     loop_region: None,
@@ -377,14 +486,9 @@ impl Playback {
             let rate = active.stream.sample_rate;
             active.selection = selection.map(|r| to_region(r, rate));
             active.loop_region = loop_region.map(|r| to_region(r, rate));
-            let region = active.region(self.looping);
+            let region = playing_region(self.looping, active.selection, active.loop_region);
+            // The model chose the start (see `start_position`); play exactly there.
             let start = seconds_to_frame(start_seconds, rate);
-            let start = match region {
-                Some(r) if !(r.start..r.end).contains(&start) => r.start,
-                Some(_) => start,
-                None if start < end => start,
-                None => 0,
-            };
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;

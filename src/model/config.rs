@@ -13,10 +13,6 @@ pub const APP_NAME: &str = "wavalyze";
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Config {
-    /// Show 'hover info' for each track, which is a floating rectangle over each track at the
-    /// mouse position
-    pub show_hover_info: bool,
-
     pub tracks_width_info: f32,
     /// Show the per-track amplitude ruler (right-most slot in the track side panel).
     #[serde(default = "default_true")]
@@ -279,7 +275,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             navigation: NavigationConfig::default(),
-            show_hover_info: true,
             tracks_width_info: 250.0,
             blocks: BlockConfig::default(),
             timeline_rulers: TimelineRulerConfig::default(),
@@ -409,7 +404,7 @@ impl Config {
     /// Creates the config file if it doesn't exist.
     pub fn load_from_storage_or_default() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let mut user_config: Self = confy::load(APP_NAME, None).unwrap_or_else(|e| {
+        let mut user_config: Self = Self::load_file().unwrap_or_else(|e| {
             warn!(error = %e, "Failed to load config, using defaults");
             Default::default()
         });
@@ -430,9 +425,38 @@ impl Config {
         user_config
     }
 
+    /// Read the config file with `toml` 0.8. `confy` only gives the path: its own `toml` 0.5
+    /// cannot write a table followed by plain values (e.g. `sample_rate = { Fixed = 48000 }`),
+    /// which failed every save after a fixed output rate was chosen.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_file() -> anyhow::Result<Self> {
+        let path = confy::get_configuration_file_path(APP_NAME, None)?;
+        if !path.exists() {
+            let config = Self::default();
+            config.write_file()?;
+            return Ok(config);
+        }
+        let text = std::fs::read_to_string(&path)?;
+        Ok(toml::from_str(&text)?)
+    }
+
+    /// Write the config file through a temporary file and a rename, so a crash cannot leave
+    /// half a file.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_file(&self) -> anyhow::Result<()> {
+        let path = confy::get_configuration_file_path(APP_NAME, None)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, toml::to_string(self)?)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+
     pub fn save_to_storage(&self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = confy::store(APP_NAME, None, self) {
+        if let Err(e) = self.write_file() {
             error!(error = %e, "Failed to save config");
         } else {
             // Using trace here as it gets saved often and prints a lot of info
@@ -837,5 +861,22 @@ selection_fill = [1, 2, 3, 4]
             config.effective_tracks_width_info(),
             300.0 + super::VALUE_OVERVIEW_WIDTH
         );
+    }
+}
+
+#[cfg(test)]
+mod output_config_tests {
+    use super::Config;
+    use crate::playback::OutputRate;
+
+    /// The whole config with a fixed output rate: `confy`'s `toml` 0.5 failed to write this.
+    #[test]
+    fn a_config_with_a_fixed_output_rate_round_trips() {
+        let mut config = Config::default();
+        config.playback.output.sample_rate = OutputRate::Fixed(48_000);
+        config.playback.output.channels = Some(2);
+        let text = toml::to_string(&config).unwrap();
+        let restored: Config = toml::from_str(&text).unwrap();
+        assert_eq!(restored.playback.output, config.playback.output);
     }
 }

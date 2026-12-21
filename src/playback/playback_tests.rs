@@ -154,3 +154,55 @@ fn plays_on_the_device_and_moves_the_playhead() {
         playback.position()
     );
 }
+
+#[test]
+fn output_config_round_trips_in_toml_and_old_configs_load() {
+    let config = PlaybackConfig {
+        output: OutputConfig {
+            host: Some("ALSA".into()),
+            device: Some("alsa:pipewire".into()),
+            sample_rate: OutputRate::Fixed(48_000),
+            channels: Some(6),
+            buffer_frames: Some(512),
+        },
+        ..Default::default()
+    };
+    let text = toml::to_string(&config).unwrap();
+    assert_eq!(toml::from_str::<PlaybackConfig>(&text).unwrap(), config);
+    // A config saved before the output settings existed.
+    let old: PlaybackConfig = toml::from_str("fade_ms = 5.0\nmono = \"LeftRight\"\n").unwrap();
+    assert_eq!(old.output, OutputConfig::default());
+    assert_eq!(OutputRate::FollowFile.for_file(44_100), 44_100);
+    assert_eq!(OutputRate::Fixed(48_000).for_file(44_100), 48_000);
+}
+
+#[test]
+fn play_starts_at_the_cursor_inside_the_playing_region_else_at_its_start() {
+    let region = 1.0..2.0;
+    assert_eq!(start_position(1.5, Some(&region), 10.0), 1.5);
+    assert_eq!(start_position(1.0, Some(&region), 10.0), 1.0);
+    assert_eq!(start_position(0.5, Some(&region), 10.0), 1.0);
+    assert_eq!(
+        start_position(2.0, Some(&region), 10.0),
+        1.0,
+        "end is outside"
+    );
+    assert_eq!(start_position(5.0, None, 10.0), 5.0);
+    assert_eq!(
+        start_position(10.0, None, 10.0),
+        0.0,
+        "past the end starts over"
+    );
+}
+
+#[test]
+fn the_loop_region_plays_when_looping_else_the_selection() {
+    let (selection, loop_region) = (Some(1), Some(2));
+    assert_eq!(playing_region(true, selection, loop_region), Some(2));
+    assert_eq!(playing_region(false, selection, loop_region), Some(1));
+    assert_eq!(
+        playing_region(true, selection, None),
+        None,
+        "loop everything"
+    );
+}

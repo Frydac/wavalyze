@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use crate::{
     model::{Model, selection_info::SelectionInfoE},
-    playback::{PlayRequest, TrackInput},
+    playback::{PlayRequest, TrackInput, start_position},
 };
 
 impl Model {
@@ -14,7 +14,7 @@ impl Model {
     /// Loop on repeats the loop region (or everything); loop off with a selection stops at its
     /// end. A cursor outside the region that plays starts at the region start.
     pub fn toggle_playback(&mut self) -> Result<()> {
-        self.playback.config = self.user_config.playback;
+        self.playback.config = self.user_config.playback.clone();
         if self.playback.is_playing() {
             if self.user_config.playback.pause_moves_cursor
                 && let Some(position) = self.playback.position_seconds()
@@ -23,16 +23,57 @@ impl Model {
             }
             return self.playback.pause();
         }
+        // Play from the marker; it moves to where play really starts (e.g. the loop start when
+        // it is outside the loop), so marker and playback never disagree.
+        if let Some(start) = self.play_from(self.tracks.play_cursor)? {
+            self.tracks.play_cursor = start;
+        }
+        Ok(())
+    }
+
+    /// Play from `wanted` (timeline seconds). Loop on: a start outside the loop region moves to
+    /// its start ([`start_position`]). Loop off: play starts at `wanted` (0 past the end), and the
+    /// selection only stops playback at its end when `wanted` is inside it. Returns the start
+    /// used, or `None` when there is nothing to play.
+    fn play_from(&mut self, wanted: f64) -> Result<Option<f64>> {
         let Some(request) = self.play_request() else {
             tracing::info!("Nothing to play");
-            return Ok(());
+            return Ok(None);
         };
-        self.playback.play(
-            request,
-            self.tracks.play_cursor,
-            self.play_region(),
-            self.tracks.loop_region.clone(),
-        )
+        let end = request.end_seconds();
+        let loop_region = self.tracks.loop_region.clone();
+        let start = if self.playback.looping {
+            start_position(wanted, loop_region.as_ref(), end)
+        } else {
+            start_position(wanted, None, end)
+        };
+        let selection = self.play_region().filter(|s| s.contains(&start));
+        self.playback.play(request, start, selection, loop_region)?;
+        Ok(Some(start))
+    }
+
+    /// Call once per frame: when the output settings changed, close the stream; if it was
+    /// playing, play on from the same position on the new output.
+    pub fn sync_output(&mut self) {
+        if !self
+            .playback
+            .output_differs(&self.user_config.playback.output)
+        {
+            return;
+        }
+        let resume_at = self
+            .playback
+            .is_playing()
+            .then(|| self.playback.position_seconds())
+            .flatten();
+        self.playback.close();
+        if let Some(position) = resume_at {
+            self.playback.config = self.user_config.playback.clone();
+            // Resuming is not a new start: the marker stays.
+            if let Err(e) = self.play_from(position) {
+                tracing::warn!("Playback on the new output: {e:#}");
+            }
+        }
     }
 
     /// Set the selection. When not playing, the play cursor moves to its start when the start

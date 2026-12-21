@@ -4,6 +4,8 @@
 //! and dispatches queued model actions after drawing. Individual panels live in submodules;
 //! platform-specific input handling stays here so the native and browser views share a model.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod audio_settings;
 pub mod channel_interpretation;
 pub mod config;
 pub mod db_ruler;
@@ -68,6 +70,9 @@ pub struct View {
     tracing_collector: TracingCollector,
     left_panel_tab: LeftPanelTab,
     right_panel_tab: RightPanelTab,
+    settings_tab: config::SettingsTab,
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_devices: Option<audio_settings::DeviceCache>,
 }
 
 impl View {
@@ -84,6 +89,9 @@ impl View {
             tracing_collector,
             left_panel_tab: LeftPanelTab::default(),
             right_panel_tab: RightPanelTab::default(),
+            settings_tab: config::SettingsTab::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_devices: None,
         }
     }
 
@@ -113,6 +121,7 @@ impl View {
             ctx.request_repaint();
         }
         self.model.playback.collect_garbage();
+        self.model.sync_output();
         if self.model.follow_playhead() {
             ctx.request_repaint();
         }
@@ -240,9 +249,30 @@ impl View {
                     );
                 });
                 ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| match self.right_panel_tab {
+                if self.right_panel_tab == RightPanelTab::Settings {
+                    config::show_tab_bar(ui, &mut self.model.user_config, &mut self.settings_tab);
+                }
+                // Both directions: long content (e.g. device names) scrolls instead of widening
+                // the panel.
+                egui::ScrollArea::both().show(ui, |ui| match self.right_panel_tab {
                     RightPanelTab::Settings => {
-                        config::show_config(ui, &mut self.model.user_config);
+                        let before = self.model.user_config.clone();
+                        match self.settings_tab {
+                            config::SettingsTab::General => {
+                                config::show_general(ui, &mut self.model.user_config)
+                            }
+                            config::SettingsTab::Playback => {
+                                config::show_playback(ui, &mut self.model.user_config);
+                                #[cfg(not(target_arch = "wasm32"))]
+                                audio_settings::ui(ui, &mut self.model, &mut self.audio_devices);
+                            }
+                            config::SettingsTab::Shortcuts => {
+                                config::show_shortcuts(ui, &mut self.model.user_config)
+                            }
+                        }
+                        if self.model.user_config != before {
+                            self.model.user_config.save_to_storage();
+                        }
                     }
                     RightPanelTab::Info => {
                         self.fps.ui(ui);
