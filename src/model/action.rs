@@ -224,8 +224,12 @@ pub enum Action {
     TogglePlayback,
     /// Set the play cursor (timeline seconds), where the next play starts.
     SetPlayCursor(f64),
-    /// Loop the selection (or everything) on or off.
+    /// Loop on or off: repeats the loop region, or everything without one.
     ToggleLoop,
+    /// Make the selection the loop region.
+    SetLoopToSelection,
+    /// Remove the loop region (loop repeats everything).
+    ClearLoop,
     /// Gain on all playback outputs, in dB.
     SetMasterGain(f32),
     /// Clear the held peak (and the clip light).
@@ -455,6 +459,16 @@ impl Action {
                 }
             }
             Action::ResetPeak => model.playback.reset_peak(),
+            Action::SetLoopToSelection => {
+                if let Err(e) = model.set_loop_to_selection() {
+                    tracing::warn!("Playback: {e:#}");
+                }
+            }
+            Action::ClearLoop => {
+                if let Err(e) = model.clear_loop() {
+                    tracing::warn!("Playback: {e:#}");
+                }
+            }
             Action::ToggleLoop => {
                 if let Err(e) = model.toggle_loop() {
                     tracing::warn!("Playback: {e:#}");

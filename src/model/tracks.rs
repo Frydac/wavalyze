@@ -41,6 +41,9 @@ pub struct Tracks {
     pub selection_info: SelectionInfoE,
     /// Timeline time in seconds where playback starts; a click on a waveform sets it.
     pub play_cursor: f64,
+    /// Timeline seconds that loop repeats; set from the selection on purpose. `None` loops
+    /// everything.
+    pub loop_region: Option<std::ops::Range<f64>>,
     /// Selection of whole tracks, independent from the waveform sample-range selection above.
     pub track_selection: TrackSelection,
 
@@ -64,6 +67,7 @@ impl Default for Tracks {
             hover_info: HoverInfoE::default(),
             selection_info: SelectionInfoE::default(),
             play_cursor: 0.0,
+            loop_region: None,
             track_selection: TrackSelection::default(),
             available_height: 0.0,
             equal_height_layout: true,

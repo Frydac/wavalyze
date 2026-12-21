@@ -8,6 +8,18 @@ use crate::{
 // NOTE: fixed for now; could move to the theme colors with the transport (plan step 9).
 pub(crate) const PLAY_CURSOR_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 160, 40);
 pub(crate) const PLAYHEAD_COLOR: egui::Color32 = egui::Color32::from_rgb(60, 200, 90);
+pub(crate) const LOOP_COLOR: egui::Color32 = egui::Color32::from_rgb(70, 140, 235);
+/// Height of the loop bar at the top of a waveform and the bottom of the overview.
+pub(crate) const LOOP_BAR_HEIGHT: f32 = 3.0;
+
+/// The loop color: full while loop is on, faint while off.
+pub(crate) fn loop_color(looping: bool) -> egui::Color32 {
+    if looping {
+        LOOP_COLOR
+    } else {
+        LOOP_COLOR.gamma_multiply(0.35)
+    }
+}
 
 /// A plain click (no drag, no Shift or Ctrl) sets the play cursor at the nearest sample and
 /// clears the selection.
@@ -35,6 +47,7 @@ pub fn handle_click(ui: &egui::Ui, model: &mut Model, response: &egui::Response)
 }
 
 pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
+    draw_loop(ui, model, rect);
     draw_line(
         ui,
         model,
@@ -45,6 +58,33 @@ pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
     );
     if let Some(playhead) = model.playhead() {
         draw_line(ui, model, rect, playhead, 1.5, PLAYHEAD_COLOR);
+    }
+}
+
+/// The loop region as a bar along the top of the waveform, with lines at its edges.
+fn draw_loop(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
+    let Some(region) = &model.tracks.loop_region else {
+        return;
+    };
+    let screen = *model.tracks.ruler.screen_rect();
+    let camera = &model.tracks.time_camera;
+    let left = camera.time_to_screen_x(region.start, screen);
+    let right = camera.time_to_screen_x(region.end, screen);
+    let color = loop_color(model.playback.looping);
+    let bar = egui::Rect::from_x_y_ranges(
+        left.max(rect.left())..=right.min(rect.right()),
+        rect.top()..=(rect.top() + LOOP_BAR_HEIGHT).min(rect.bottom()),
+    );
+    if bar.width() > 0.0 {
+        ui.painter().rect_filled(bar, 0.0, color);
+    }
+    for x in [left, right] {
+        if rect.x_range().contains(x) {
+            let top = rpc(ui, egui::pos2(x, rect.top()));
+            let bottom = rpc(ui, egui::pos2(x, rect.bottom()));
+            ui.painter()
+                .line_segment([top, bottom], egui::Stroke::new(1.0, color));
+        }
     }
 }
 

@@ -23,10 +23,25 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     }
     if ui
         .selectable_label(model.playback.looping, "🔁")
-        .on_hover_text("Loop the selection, or everything without one (L)")
+        .on_hover_text("Loop the loop region, or everything without one (L)")
         .clicked()
     {
         model.actions.push(Action::ToggleLoop);
+    }
+    if ui
+        .add_enabled(model.play_region().is_some(), egui::Button::new("⬌"))
+        .on_hover_text("Set the loop region to the selection (Shift+L)")
+        .on_disabled_hover_text("Set the loop region to the selection (Shift+L): select first")
+        .clicked()
+    {
+        model.actions.push(Action::SetLoopToSelection);
+    }
+    if ui
+        .add_enabled(model.tracks.loop_region.is_some(), egui::Button::new("🗙"))
+        .on_hover_text("Clear the loop region; loop then repeats everything (Esc)")
+        .clicked()
+    {
+        model.actions.push(Action::ClearLoop);
     }
 
     let (seconds, what) = match model.playhead() {

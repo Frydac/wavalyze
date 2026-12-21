@@ -10,9 +10,9 @@ use crate::{
 impl Model {
     /// Pause when playing (the play cursor stays where play started, unless the setting moves it to
     /// where playback stopped),
-    /// otherwise play all tracks at the sample rate of the last clicked track: the selection when
-    /// there is one (from the cursor when it is inside, else from the selection start), otherwise
-    /// from the play cursor.
+    /// otherwise play all tracks at the sample rate of the last clicked track, from the play cursor.
+    /// Loop on repeats the loop region (or everything); loop off with a selection stops at its
+    /// end. A cursor outside the region that plays starts at the region start.
     pub fn toggle_playback(&mut self) -> Result<()> {
         self.playback.config = self.user_config.playback;
         if self.playback.is_playing() {
@@ -27,8 +27,12 @@ impl Model {
             tracing::info!("Nothing to play");
             return Ok(());
         };
-        self.playback
-            .play(request, self.tracks.play_cursor, self.play_region())
+        self.playback.play(
+            request,
+            self.tracks.play_cursor,
+            self.play_region(),
+            self.tracks.loop_region.clone(),
+        )
     }
 
     /// Set the selection. When not playing, the play cursor moves to its start when the start
@@ -46,7 +50,24 @@ impl Model {
     }
 
     pub fn toggle_loop(&mut self) -> Result<()> {
-        self.playback.set_looping(!self.playback.looping)
+        self.playback
+            .set_loop(!self.playback.looping, self.tracks.loop_region.clone())
+    }
+
+    /// Make the selection the loop region; does nothing without a selection.
+    pub fn set_loop_to_selection(&mut self) -> Result<()> {
+        let Some(region) = self.play_region() else {
+            return Ok(());
+        };
+        self.tracks.loop_region = Some(region);
+        self.playback
+            .set_loop(self.playback.looping, self.tracks.loop_region.clone())
+    }
+
+    /// Loop everything again.
+    pub fn clear_loop(&mut self) -> Result<()> {
+        self.tracks.loop_region = None;
+        self.playback.set_loop(self.playback.looping, None)
     }
 
     /// The selection in timeline seconds, when it is longer than one sample (a click makes a
@@ -199,6 +220,48 @@ mod selection_tests {
         // A click (one sample) does not.
         model.set_selection(selection(3000, 3001));
         assert_eq!(model.tracks.play_cursor, 1.2);
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use crate::model::{
+        Model,
+        selection_info::{SelectionInfo, SelectionInfoE},
+    };
+
+    #[test]
+    fn the_loop_region_is_set_from_the_selection_only_on_request() {
+        let mut model = Model::default();
+        let buffer = crate::audio::buffer::BufferE::F32(crate::audio::buffer::Buffer::with_size(
+            1000, 32, 4000,
+        ));
+        let buffer_id = model.audio.buffers.insert(std::sync::Arc::new(buffer));
+        model
+            .tracks
+            .add_track_to_end(buffer_id, 1000, &Default::default())
+            .unwrap();
+        let select = |model: &mut Model, start: i64, end: i64| {
+            model.set_selection(SelectionInfoE::IsSelected(SelectionInfo {
+                ix_rng: (start..end).into(),
+                ..Default::default()
+            }));
+        };
+        select(&mut model, 500, 1500);
+        assert_eq!(
+            model.tracks.loop_region, None,
+            "selecting alone does not loop"
+        );
+        model.set_loop_to_selection().unwrap();
+        assert_eq!(model.tracks.loop_region, Some(0.5..1.5));
+        select(&mut model, 2000, 3000);
+        assert_eq!(model.tracks.loop_region, Some(0.5..1.5), "kept");
+        model.toggle_loop().unwrap();
+        assert!(model.playback.looping);
+        assert_eq!(model.tracks.loop_region, Some(0.5..1.5));
+        model.clear_loop().unwrap();
+        assert_eq!(model.tracks.loop_region, None);
+        assert!(model.playback.looping, "loop stays on, now for everything");
     }
 }
 

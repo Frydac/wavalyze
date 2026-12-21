@@ -140,6 +140,7 @@ fn plays_on_the_device_and_moves_the_playhead() {
             },
             0.0,
             None,
+            None,
         )
         .expect("playback starts");
     std::thread::sleep(std::time::Duration::from_millis(250));

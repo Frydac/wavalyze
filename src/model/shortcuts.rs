@@ -22,10 +22,12 @@ pub enum ShortcutAction {
     RecenterYAll,
     PlayPause,
     ToggleLoop,
+    SetLoopToSelection,
+    ClearLoop,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -36,6 +38,8 @@ impl ShortcutAction {
         Self::RecenterYAll,
         Self::PlayPause,
         Self::ToggleLoop,
+        Self::SetLoopToSelection,
+        Self::ClearLoop,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +54,8 @@ impl ShortcutAction {
             Self::RecenterYAll => "Recenter Y",
             Self::PlayPause => "Play/Pause",
             Self::ToggleLoop => "Loop On/Off",
+            Self::SetLoopToSelection => "Set Loop To Selection",
+            Self::ClearLoop => "Clear Loop",
         }
     }
 }
@@ -274,6 +280,12 @@ impl ShortcutConfig {
             (ShortcutAction::ToggleLoop, scope) => {
                 ShortcutBinding::new(action, "L").with_scope(scope)
             }
+            (ShortcutAction::SetLoopToSelection, scope) => ShortcutBinding::new(action, "L")
+                .with_scope(scope)
+                .with_shift(),
+            (ShortcutAction::ClearLoop, scope) => {
+                ShortcutBinding::new(action, "Escape").with_scope(scope)
+            }
         }
     }
 
@@ -357,11 +369,20 @@ pub fn dispatch_shortcuts(
     shortcut_config: &ShortcutConfig,
     actions: &mut Vec<Action>,
 ) -> bool {
-    let mut open_picker_requested = dispatch_global_shortcuts(ctx, shortcut_config, actions);
+    // Clear Loop (Esc by default) only takes the key while there is a loop region, so Esc still
+    // reaches popups otherwise.
+    let has_loop = tracks.loop_region.is_some();
+    let mut open_picker_requested =
+        dispatch_global_shortcuts(ctx, shortcut_config, has_loop, actions);
 
     if navigation_surface_hovered(ctx, tracks) {
-        open_picker_requested |=
-            dispatch_scoped_shortcuts(shortcut_config, ShortcutScope::OneHand, ctx, actions);
+        open_picker_requested |= dispatch_scoped_shortcuts(
+            shortcut_config,
+            ShortcutScope::OneHand,
+            has_loop,
+            ctx,
+            actions,
+        );
     }
     open_picker_requested
 }
@@ -369,17 +390,25 @@ pub fn dispatch_shortcuts(
 fn dispatch_global_shortcuts(
     ctx: &egui::Context,
     shortcut_config: &ShortcutConfig,
+    has_loop: bool,
     actions: &mut Vec<Action>,
 ) -> bool {
     if ctx.wants_keyboard_input() && !focused_widget_is_digitwise_editor(ctx) {
         return false;
     }
-    dispatch_scoped_shortcuts(shortcut_config, ShortcutScope::Global, ctx, actions)
+    dispatch_scoped_shortcuts(
+        shortcut_config,
+        ShortcutScope::Global,
+        has_loop,
+        ctx,
+        actions,
+    )
 }
 
 fn dispatch_scoped_shortcuts(
     shortcut_config: &ShortcutConfig,
     scope: ShortcutScope,
+    has_loop: bool,
     ctx: &egui::Context,
     actions: &mut Vec<Action>,
 ) -> bool {
@@ -387,6 +416,7 @@ fn dispatch_scoped_shortcuts(
         .bindings
         .iter()
         .filter(|binding| binding.scope == scope)
+        .filter(|binding| has_loop || binding.action != ShortcutAction::ClearLoop)
         .filter_map(|binding| {
             binding
                 .to_keyboard_shortcut()
@@ -416,6 +446,8 @@ fn dispatch_scoped_shortcuts(
                     ShortcutAction::RecenterYAll => actions.push(Action::RecenterYAll),
                     ShortcutAction::PlayPause => actions.push(Action::TogglePlayback),
                     ShortcutAction::ToggleLoop => actions.push(Action::ToggleLoop),
+                    ShortcutAction::SetLoopToSelection => actions.push(Action::SetLoopToSelection),
+                    ShortcutAction::ClearLoop => actions.push(Action::ClearLoop),
                 }
             }
         }

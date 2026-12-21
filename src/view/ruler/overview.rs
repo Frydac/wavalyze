@@ -309,9 +309,24 @@ fn draw_viewport(ui: &mut egui::Ui, model: &model::Model, viewport_rect: egui::R
     }
 }
 
-/// The play cursor and, while playing, the playhead, as in the tracks.
+/// The loop region (a bar along the bottom), the play cursor and, while playing, the playhead,
+/// as in the tracks.
 fn draw_play_lines(ui: &egui::Ui, model: &model::Model, geometry: Geometry) {
-    use crate::view::track::playhead::{PLAY_CURSOR_COLOR, PLAYHEAD_COLOR};
+    use crate::view::track::playhead::{
+        LOOP_BAR_HEIGHT, PLAY_CURSOR_COLOR, PLAYHEAD_COLOR, loop_color,
+    };
+    if let Some(region) = &model.tracks.loop_region {
+        let total = geometry.total_duration_s;
+        let rect = geometry.inner_rect;
+        let left = time_to_overview_x(region.start.clamp(0.0, total), total, rect);
+        let right = time_to_overview_x(region.end.clamp(0.0, total), total, rect);
+        let bar = egui::Rect::from_x_y_ranges(
+            left..=right.max(left + 1.0),
+            (rect.bottom() - LOOP_BAR_HEIGHT)..=rect.bottom(),
+        );
+        ui.painter()
+            .rect_filled(bar, 0.0, loop_color(model.playback.looping));
+    }
     let line = |seconds: f64, width: f32, color: egui::Color32| {
         if !(0.0..=geometry.total_duration_s).contains(&seconds) {
             return;

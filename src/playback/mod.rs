@@ -15,7 +15,7 @@ pub mod mixer;
 mod output;
 mod resample;
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use anyhow::Result;
 
@@ -144,6 +144,26 @@ fn db_to_gain(db: f32) -> f32 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Active {
+    /// The region the engine plays: the loop region when looping, else the selection.
+    fn region(&self, looping: bool) -> Option<engine::Region> {
+        if looping {
+            self.loop_region
+        } else {
+            self.selection
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn to_region(seconds: Range<f64>, sample_rate: u32) -> engine::Region {
+    engine::Region {
+        start: seconds_to_frame(seconds.start, sample_rate),
+        end: seconds_to_frame(seconds.end, sample_rate),
+    }
+}
+
 /// Nearest output frame for a timeline time; negative times start at 0.
 #[cfg(not(target_arch = "wasm32"))]
 fn seconds_to_frame(seconds: f64, sample_rate: u32) -> Ix {
@@ -174,8 +194,10 @@ struct Active {
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
     end: Ix,
-    /// Region of the current play, kept when looping is switched.
-    region: Option<engine::Region>,
+    /// The selection when play started: played (and stopped at its end) with loop off.
+    selection: Option<engine::Region>,
+    /// Repeated with loop on; everything when `None`.
+    loop_region: Option<engine::Region>,
 }
 
 impl Playback {
@@ -233,16 +255,20 @@ impl Playback {
         return None;
     }
 
-    /// Turn looping on or off, also for the running playback (its region stays).
-    pub fn set_looping(&mut self, looping: bool) -> Result<()> {
+    /// Set looping and the loop region (timeline seconds; `None` loops everything), also for
+    /// the running playback. With loop off it goes back to the selection it started with.
+    pub fn set_loop(&mut self, looping: bool, loop_region: Option<Range<f64>>) -> Result<()> {
         self.looping = looping;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
+            active.loop_region = loop_region.map(|r| to_region(r, active.stream.sample_rate));
             active.engine.send(engine::Command::SetRegion {
-                region: active.region,
+                region: active.region(looping),
                 looping,
             })?;
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = loop_region;
         Ok(())
     }
 
@@ -293,14 +319,16 @@ impl Playback {
         Ok(())
     }
 
-    /// Play the request from `start_seconds` on the timeline, or from 0 when that is past the end.
-    /// With a region (timeline seconds), playback stops at its end, or loops it when
-    /// [`Self::looping`] is on.
+    /// Play the request from `start_seconds` on the timeline (all times in seconds). With loop off
+    /// and a `selection`, playback stops at the selection end; with loop on it repeats
+    /// `loop_region`, or everything without one. When the start is outside the region that
+    /// plays, playback starts at the region start; past the end, at 0.
     pub fn play(
         &mut self,
         request: PlayRequest,
         start_seconds: f64,
-        region: Option<std::ops::Range<f64>>,
+        selection: Option<Range<f64>>,
+        loop_region: Option<Range<f64>>,
     ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -325,7 +353,8 @@ impl Playback {
                     engine,
                     wanted_rate: request.sample_rate,
                     end: 0,
-                    region: None,
+                    selection: None,
+                    loop_region: None,
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -346,10 +375,9 @@ impl Playback {
                 .send(engine::Command::SetFadeFrames(fade_frames))?;
             let end = mixer.end();
             let rate = active.stream.sample_rate;
-            let region = region.map(|r| engine::Region {
-                start: seconds_to_frame(r.start, rate),
-                end: seconds_to_frame(r.end, rate),
-            });
+            active.selection = selection.map(|r| to_region(r, rate));
+            active.loop_region = loop_region.map(|r| to_region(r, rate));
+            let region = active.region(self.looping);
             let start = seconds_to_frame(start_seconds, rate);
             let start = match region {
                 Some(r) if !(r.start..r.end).contains(&start) => r.start,
@@ -360,7 +388,6 @@ impl Playback {
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            active.region = region;
             active.engine.send(engine::Command::SetRegion {
                 region,
                 looping: self.looping,
