@@ -205,3 +205,80 @@ fn partial_channel_selection_keeps_original_indices_for_both_orders() {
         [Some(Id::Center), Some(Id::LeftBack)]
     );
 }
+
+#[test]
+fn role_from_file_name_matches_short_names_after_a_separator() {
+    use std::path::Path;
+    let cases = [
+        ("Piece-22_2-96k-HLb.wav", Some(Id::HeightLeftBack)),
+        ("Piece-22_2-96k-BC.wav", Some(Id::BottomCenter)),
+        ("Piece-22_2-96k-T.wav", Some(Id::Top)),
+        ("Piece-22_2-96k-LFE1.wav", Some(Id::LFE)),
+        ("Piece-22_2-96k-LFE2.wav", Some(Id::LFE2)),
+        ("piece_ls.wav", Some(Id::LeftSurround)),
+        ("piece R.wav", Some(Id::Right)),
+        ("C.wav", Some(Id::Center)),
+        ("Piece-96k.wav", None),
+        ("Piece-Lss.wav", None),
+    ];
+    for (name, expected) in cases {
+        assert_eq!(role_from_file_name(Path::new(name)), expected, "{name}");
+    }
+}
+
+#[test]
+fn short_names_are_unique_ignoring_case() {
+    let names: Vec<String> = Id::iter()
+        .map(|id| id.short_name().to_lowercase())
+        .collect();
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), names.len());
+}
+
+#[test]
+fn one_channel_file_takes_its_role_from_the_name() {
+    let path = std::path::Path::new("/x/Piece-HRs.wav");
+    let resolved = ChannelInterpretation::default().resolve_named(None, 1, Some(path));
+    assert_eq!(resolved.source, InterpretationSource::FileName);
+    assert_eq!(resolved.channels[0].id, Some(Id::HeightRightSurround));
+}
+
+#[test]
+fn file_name_does_not_override_header_or_explicit_presets() {
+    let path = std::path::Path::new("Piece-HRs.wav");
+    // A WAVEX mask with front centre wins over the name.
+    let wavex = ChannelInterpretation::default().resolve_named(Some(0x4), 1, Some(path));
+    assert_eq!(wavex.source, InterpretationSource::Wavex);
+    // Multichannel files ignore the name.
+    let stereo = ChannelInterpretation::default().resolve_named(None, 2, Some(path));
+    assert_ne!(stereo.source, InterpretationSource::FileName);
+    // An explicit preset is the user's override.
+    let explicit = ChannelInterpretation {
+        preset: ChannelOrderPreset::Unassigned,
+        active_layout: None,
+    }
+    .resolve_named(None, 1, Some(path));
+    assert_eq!(explicit.source, InterpretationSource::Unassigned);
+}
+
+#[test]
+fn one_channel_file_without_mask_or_name_role_is_mono() {
+    for mask in [None, Some(0)] {
+        let resolved = ChannelInterpretation::default().resolve_named(
+            mask,
+            1,
+            Some(std::path::Path::new("sine.wav")),
+        );
+        assert_eq!(resolved.source, InterpretationSource::MonoAssumed);
+        assert_eq!(resolved.channels[0].id, Some(Id::Mono));
+    }
+    // Auro ID order chosen explicitly still makes index 0 Left.
+    let auro = ChannelInterpretation {
+        preset: ChannelOrderPreset::AuroIdOrder,
+        active_layout: None,
+    }
+    .resolve(None, 1);
+    assert_eq!(auro.channels[0].id, Some(Id::Left));
+}

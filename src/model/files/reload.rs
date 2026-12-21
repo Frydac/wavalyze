@@ -272,9 +272,11 @@ impl Model {
         let mut replacements = HashMap::new();
         for (source, prepared) in request.sources.iter().zip(prepared.sources) {
             let mut loaded = prepared.loaded;
-            let resolved = loaded
-                .channel_interpretation
-                .resolve(loaded.channel_mask, loaded.total_nr_channels);
+            let resolved = loaded.channel_interpretation.resolve_named(
+                loaded.channel_mask,
+                loaded.total_nr_channels,
+                loaded.path.as_deref(),
+            );
             let file = self.files.get_mut(source.id).unwrap();
             file.channel_interpretation = loaded.channel_interpretation;
             if let Some(source) = &mut file.source {

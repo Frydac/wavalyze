@@ -3,6 +3,8 @@
 //! Raw header metadata remains the caller's property. Resolving a preset only describes
 //! roles and expected padding; it never inspects, reorders, or changes audio.
 
+use std::path::Path;
+
 use crate::audio::{Id, Layout};
 use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator;
@@ -27,7 +29,14 @@ pub struct ChannelInterpretation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterpretationSource {
     Wavex,
-    AuroIdOrder { assumed: bool },
+    /// A one-channel file without a WAVEX layout whose name ends in a channel short name,
+    /// e.g. `Piece-HLb.wav`. See [`role_from_file_name`].
+    FileName,
+    /// A one-channel file with no WAVEX layout and no role in its name: plays as Mono.
+    MonoAssumed,
+    AuroIdOrder {
+        assumed: bool,
+    },
     Unassigned,
 }
 
@@ -67,6 +76,23 @@ impl ChannelInterpretation {
         resolved
     }
 
+    /// Like [`Self::resolve_and_validate`], also using the file name for one-channel files.
+    pub fn resolve_and_validate_named(
+        &mut self,
+        channel_mask: Option<u32>,
+        total_nr_channels: usize,
+        path: Option<&Path>,
+    ) -> ResolvedChannelInterpretation {
+        let resolved = self.resolve_named(channel_mask, total_nr_channels, path);
+        self.active_layout = if matches!(resolved.source, InterpretationSource::AuroIdOrder { .. })
+        {
+            resolved.active_layout.clone()
+        } else {
+            None
+        };
+        resolved
+    }
+
     /// Resolve against the total header channel count, not the number of loaded buffers.
     /// Incompatible explicit layouts are ignored; callers can clear them using this result.
     pub fn resolve(
@@ -74,9 +100,30 @@ impl ChannelInterpretation {
         channel_mask: Option<u32>,
         total_nr_channels: usize,
     ) -> ResolvedChannelInterpretation {
+        self.resolve_named(channel_mask, total_nr_channels, None)
+    }
+
+    /// Like [`Self::resolve`]. With `Automatic`, a one-channel file without a WAVEX layout takes
+    /// its role from the file name when [`role_from_file_name`] finds one, and is Mono otherwise
+    /// (when it has no mask at all, or a zero mask).
+    pub fn resolve_named(
+        &self,
+        channel_mask: Option<u32>,
+        total_nr_channels: usize,
+        path: Option<&Path>,
+    ) -> ResolvedChannelInterpretation {
         let wavex_layout = super::channel_mask::layout(channel_mask, total_nr_channels);
+        let name_role = path
+            .filter(|_| total_nr_channels == 1)
+            .and_then(role_from_file_name);
         let source = match self.preset {
             ChannelOrderPreset::Automatic if wavex_layout.is_some() => InterpretationSource::Wavex,
+            ChannelOrderPreset::Automatic if name_role.is_some() => InterpretationSource::FileName,
+            ChannelOrderPreset::Automatic
+                if total_nr_channels == 1 && channel_mask.is_none_or(|mask| mask == 0) =>
+            {
+                InterpretationSource::MonoAssumed
+            }
             ChannelOrderPreset::Automatic if channel_mask.is_none_or(|mask| mask == 0) => {
                 InterpretationSource::AuroIdOrder { assumed: true }
             }
@@ -102,7 +149,9 @@ impl ChannelInterpretation {
                 .as_ref()
                 .filter(|layout| candidate_layouts.contains(layout))
                 .cloned(),
-            InterpretationSource::Unassigned => None,
+            InterpretationSource::FileName
+            | InterpretationSource::MonoAssumed
+            | InterpretationSource::Unassigned => None,
         };
         let mut channels = vec![
             ChannelRole {
@@ -131,6 +180,8 @@ impl ChannelInterpretation {
                     }
                 }
             }
+            InterpretationSource::FileName => channels[0].id = name_role,
+            InterpretationSource::MonoAssumed => channels[0].id = Some(Id::Mono),
             InterpretationSource::Unassigned => {}
         }
         ResolvedChannelInterpretation {
@@ -140,6 +191,20 @@ impl ChannelInterpretation {
             candidate_layouts,
         }
     }
+}
+
+/// The channel role a file name ends in: the last part of the file stem after `-`, `_` or a
+/// space (or the whole stem), matched case-insensitively against the channel short names
+/// (`Piece-HLb.wav` is HeightLeftBack), plus aliases such as `LFE1`.
+pub fn role_from_file_name(path: &Path) -> Option<Id> {
+    let stem = path.file_stem()?.to_str()?;
+    let suffix = stem.rsplit(['-', '_', ' ']).next()?;
+    const ALIASES: [(&str, Id); 1] = [("LFE1", Id::LFE)];
+    ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(suffix))
+        .map(|(_, id)| *id)
+        .or_else(|| Id::iter().find(|id| id.short_name().eq_ignore_ascii_case(suffix)))
 }
 
 // Serialize the selection as an internal layout mask, independently of bitflags formatting.

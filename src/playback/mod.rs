@@ -32,9 +32,12 @@ pub struct TrackInput {
     pub role: Option<Id>,
     /// Timeline index `n` reads buffer index `n + offset`.
     pub offset: Ix,
+    /// Tracks with the same group come from one source (e.g. one file); roles are resolved per
+    /// group, so two tracks of one file without roles play as L/R.
+    pub group: usize,
 }
 
-/// What to play: the tracks of one source (e.g. one file), all at `sample_rate`.
+/// What to play: tracks of one or more sources, all at `sample_rate`.
 #[derive(Debug, Clone)]
 pub struct PlayRequest {
     pub sample_rate: u32,
@@ -43,8 +46,20 @@ pub struct PlayRequest {
 
 /// Build the mixer for a request: default stereo downmix onto the first two of `nr_outputs`.
 pub fn build_mixer(request: &PlayRequest, nr_outputs: usize, mono: MonoTarget) -> Mixer {
-    let roles: Vec<Option<Id>> = request.tracks.iter().map(|t| t.role).collect();
-    let roles = resolve_roles(&roles);
+    let mut roles = vec![Id::Mono; request.tracks.len()];
+    let mut groups: Vec<usize> = request.tracks.iter().map(|t| t.group).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    for group in groups {
+        let members: Vec<usize> = (0..request.tracks.len())
+            .filter(|&i| request.tracks[i].group == group)
+            .collect();
+        let group_roles: Vec<Option<Id>> =
+            members.iter().map(|&i| request.tracks[i].role).collect();
+        for (&i, role) in members.iter().zip(resolve_roles(&group_roles)) {
+            roles[i] = role;
+        }
+    }
     // NOTE: outputs beyond L/R get roles once devices can be labelled (plan step 11).
     let plan = StereoDownmix { mono }.plan(&roles, &STEREO_OUTPUTS);
     let wires = bind(&plan, &roles, &STEREO_OUTPUTS);

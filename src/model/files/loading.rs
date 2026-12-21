@@ -48,9 +48,11 @@ impl Model {
     /// tracks. Callers that want the default one-track-per-channel layout use [`Self::add_loaded_file`];
     /// the diff path uses this to control track order itself.
     pub(crate) fn register_loaded_file(&mut self, loaded: wav::read::LoadedFile) -> Result<FileId> {
-        let resolved = loaded
-            .channel_interpretation
-            .resolve(loaded.channel_mask, loaded.total_nr_channels);
+        let resolved = loaded.channel_interpretation.resolve_named(
+            loaded.channel_mask,
+            loaded.total_nr_channels,
+            loaded.path.as_deref(),
+        );
         let mut channels = std::collections::BTreeMap::new();
         let mut thumbnails = loaded.thumbnails;
         for (ch_ix, buffer) in loaded.channels {

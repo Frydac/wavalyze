@@ -72,8 +72,11 @@ impl File {
     pub fn resolved_channel_interpretation(
         &self,
     ) -> super::channel_interpretation::ResolvedChannelInterpretation {
-        self.channel_interpretation
-            .resolve(self.channel_mask, self.total_nr_channels)
+        self.channel_interpretation.resolve_named(
+            self.channel_mask,
+            self.total_nr_channels,
+            self.path.as_deref(),
+        )
     }
 
     /// Update roles and the reload recipe without changing buffers, indices, or offsets.
@@ -81,8 +84,11 @@ impl File {
         &mut self,
         mut interpretation: super::channel_interpretation::ChannelInterpretation,
     ) {
-        let resolved =
-            interpretation.resolve_and_validate(self.channel_mask, self.total_nr_channels);
+        let resolved = interpretation.resolve_and_validate_named(
+            self.channel_mask,
+            self.total_nr_channels,
+            self.path.as_deref(),
+        );
         for channel in self.channels.values_mut() {
             channel.channel_id = resolved.channels[channel.ch_ix].id;
         }

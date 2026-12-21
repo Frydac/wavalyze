@@ -5,7 +5,7 @@ window has independent choices for inputs A and B.
 
 | Choice | Interpretation |
 |---|---|
-| Automatic | Uses a valid WAVEX speaker mask. Without a mask, or with a zero mask, assumes Auro ID order. Invalid nonzero masks leave roles unassigned. |
+| Automatic | Uses a valid WAVEX speaker mask. A one-channel file without one takes its role from the file name (see below), or is Mono when the name has no role and the mask is absent or zero. Other files without a mask, or with a zero mask, assume Auro ID order. Invalid nonzero masks leave roles unassigned. |
 | Auro ID order | Assigns roles using the numeric Auro channel IDs, overriding any WAVEX mask. |
 | Unassigned | Keeps channel indices without assigning speaker roles. |
 
@@ -17,6 +17,16 @@ Track titles show the WAV index, short role, then path. The index and role occup
 fixed-width fields, so paths align across channels. The role field is blank for
 unassigned channels, and a `*` marks expected padding. Long paths are shortened;
 hover over the title to see the full path and file metadata.
+
+## One-channel files
+
+Sets of mono files, one per speaker, usually name the speaker at the end of the
+file name: `Piece-22_2-96k-HLb.wav`. With Automatic, a one-channel file without a
+WAVEX layout takes the role whose short name (as in track titles) equals the last
+part of the file name after `-`, `_` or a space, ignoring case. `LFE1` is accepted
+for LFE. The source then reads **File name**. Without such a suffix the file is
+**Mono (assumed)** and plays on both sides. Choose Auro ID order or Unassigned to
+override either.
 
 ## Ordinary WAV files in Auro ID order
 

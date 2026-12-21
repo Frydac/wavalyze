@@ -394,8 +394,11 @@ fn read_to_loaded_file_from_reader<R: std::io::Read + std::io::Seek>(
     }
 
     let mut channel_interpretation = options.channel_interpretation.clone();
-    let resolved =
-        channel_interpretation.resolve_and_validate(channel_mask, spec.channels as usize);
+    let resolved = channel_interpretation.resolve_and_validate_named(
+        channel_mask,
+        spec.channels as usize,
+        path.as_deref(),
+    );
     let file = LoadedFile {
         channel_interpretation,
         source: None,
@@ -602,9 +605,11 @@ impl std::fmt::Display for LoadedFile {
 
 impl LoadedFile {
     pub fn into_file(self, buffers: &mut Buffers) -> File {
-        let resolved = self
-            .channel_interpretation
-            .resolve(self.channel_mask, self.total_nr_channels);
+        let resolved = self.channel_interpretation.resolve_named(
+            self.channel_mask,
+            self.total_nr_channels,
+            self.path.as_deref(),
+        );
         File {
             channel_interpretation: self.channel_interpretation,
             source: self.source, // move buffers to storage and store it's id in file

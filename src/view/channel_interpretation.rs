@@ -10,6 +10,8 @@ use crate::{
 pub fn source_label(source: InterpretationSource) -> &'static str {
     match source {
         InterpretationSource::Wavex => "WAVEX",
+        InterpretationSource::FileName => "File name",
+        InterpretationSource::MonoAssumed => "Mono (assumed)",
         InterpretationSource::AuroIdOrder { assumed: true } => "Auro ID order (assumed)",
         InterpretationSource::AuroIdOrder { assumed: false } => "Auro ID order",
         InterpretationSource::Unassigned => "Unassigned",

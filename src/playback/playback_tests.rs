@@ -10,6 +10,7 @@ fn track(data: &[f32], role: Option<Id>) -> TrackInput {
         buffer: Arc::new(BufferE::F32(buffer)),
         role,
         offset: 0,
+        group: 0,
     }
 }
 
@@ -50,6 +51,29 @@ fn extra_device_outputs_stay_silent() {
     };
     let mixer = build_mixer(&request, 4, MonoTarget::LeftRight);
     assert_eq!(render(&mixer, 1), vec![0.1, 0.2, 0.0, 0.0]);
+}
+
+#[test]
+fn roles_are_resolved_per_group() {
+    // Two role-less stereo files: each plays L/R. One group of four would play as mono.
+    let mut tracks = vec![
+        track(&[0.1], None),
+        track(&[0.2], None),
+        track(&[0.3], None),
+        track(&[0.4], None),
+    ];
+    tracks[2].group = 1;
+    tracks[3].group = 1;
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks,
+    };
+    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
+    let out = render(&mixer, 1);
+    assert!(
+        (out[0] - 0.4).abs() < 1e-6 && (out[1] - 0.6).abs() < 1e-6,
+        "{out:?}"
+    );
 }
 
 #[test]
