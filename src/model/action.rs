@@ -224,6 +224,8 @@ pub enum Action {
     TogglePlayback,
     /// Set the play cursor (timeline seconds); while playing, playback jumps there.
     SetPlayCursor(f64),
+    /// Loop the selection (or everything) on or off.
+    ToggleLoop,
 
     // Selection and hover
     /// Update the shared sample-range selection.
@@ -443,6 +445,11 @@ impl Action {
                     tracing::warn!("Playback: {e:#}");
                 }
             }
+            Action::ToggleLoop => {
+                if let Err(e) = model.toggle_loop() {
+                    tracing::warn!("Playback: {e:#}");
+                }
+            }
             Action::SetPlayCursor(seconds) => {
                 if let Err(e) = model.set_play_cursor(seconds) {
                     tracing::warn!("Playback: {e:#}");
@@ -635,7 +642,7 @@ impl Action {
                 model.tracks.hover_info = hover_info;
             }
             Action::SetSelection(selection_info) => {
-                model.tracks.selection_info = selection_info;
+                model.set_selection(selection_info);
             }
             Action::SelectTrack { track_id, mode } => {
                 let tracks = &mut model.tracks;

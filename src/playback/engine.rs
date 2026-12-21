@@ -26,6 +26,19 @@ pub enum Command {
     SetMixer(Box<Mixer>),
     /// Fade length in frames for start, stop and seek; 0 switches instantly.
     SetFadeFrames(u32),
+    /// Play only `region` (stop at its end, or jump back to its start when looping). With no
+    /// region, looping repeats everything.
+    SetRegion {
+        region: Option<Region>,
+        looping: bool,
+    },
+}
+
+/// A part of the timeline, `start..end` in frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Region {
+    pub start: Ix,
+    pub end: Ix,
 }
 
 /// What happens when a fade-out reaches silence.
@@ -65,10 +78,12 @@ pub struct Callback {
     /// Current fade gain, 0..=1, applied to every output frame.
     fade_gain: f32,
     fade_frames: u32,
-    /// Set while fading out; applied when `fade_gain` reaches 0.
+    /// Set while fading out; applied when the fade-out reaches 0.
     after_fade_out: Option<AfterFadeOut>,
-    /// Jump target after a fade-out, applied at the start of the next block.
-    seek_to: Option<Ix>,
+    /// Frames until a running fade-out reaches 0, so it can end on an exact frame.
+    fade_out_left: u32,
+    region: Option<Region>,
+    looping: bool,
 }
 
 /// A connected engine and callback, with an empty mixer of `nr_outputs` channels.
@@ -92,7 +107,9 @@ pub fn new(nr_outputs: usize) -> (Engine, Callback) {
         fade_gain: 0.0,
         fade_frames: 0,
         after_fade_out: None,
-        seek_to: None,
+        fade_out_left: 0,
+        region: None,
+        looping: false,
     };
     (engine, callback)
 }
@@ -128,81 +145,130 @@ impl Callback {
     }
 
     /// Fill one block of interleaved output. Does not allocate or lock.
+    ///
+    /// The block is rendered in parts, so that a region end, a loop jump or the end of a fade-out
+    /// lands on its exact frame and playing goes on in the same block.
     pub fn process(&mut self, out: &mut [f32]) {
-        if let Some(position) = self.seek_to.take() {
-            self.position = position;
-        }
         while let Ok(command) = self.commands.pop() {
             self.apply(command);
         }
         let nr_outputs = self.mixer.nr_outputs.max(1);
         let nr_frames = out.len() / nr_outputs;
-        if self.playing {
-            self.mixer.render(self.position, out);
-            self.apply_fade(out, nr_outputs);
-            self.position += nr_frames as Ix;
-            let jumping = self.after_fade_out.is_some() || self.seek_to.is_some();
-            if self.position >= self.end && !jumping {
-                self.playing = false;
+        let mut done = 0;
+        while done < nr_frames {
+            let rest = &mut out[done * nr_outputs..];
+            if !self.playing {
+                rest.fill(0.0);
+                break;
             }
-        } else {
-            out.fill(0.0);
+            if self.after_fade_out.is_some() && self.fade_out_left == 0 {
+                self.finish_fade_out();
+                continue;
+            }
+            let mut nr_part = nr_frames - done;
+            if self.after_fade_out.is_none() {
+                match self.loop_region() {
+                    Some(region) => {
+                        // Fade out so that the fade ends on the region end.
+                        let fade = Ix::from(self.fade_frames).min((region.end - region.start) / 2);
+                        let fade_start = region.end - fade;
+                        if self.position >= fade_start {
+                            self.after_fade_out = Some(if self.looping {
+                                AfterFadeOut::Seek(region.start)
+                            } else {
+                                AfterFadeOut::Pause { then_seek: None }
+                            });
+                            self.fade_out_left = (region.end - self.position).max(0) as u32;
+                            continue;
+                        }
+                        nr_part = nr_part.min((fade_start - self.position) as usize);
+                    }
+                    None => {
+                        if self.position >= self.end {
+                            self.playing = false;
+                            continue;
+                        }
+                        nr_part = nr_part.min((self.end - self.position) as usize);
+                    }
+                }
+            }
+            let part = &mut rest[..nr_part * nr_outputs];
+            self.mixer.render(self.position, part);
+            match self.apply_fade(part, nr_outputs) {
+                Some(nr_used) => {
+                    // The fade-out ended: stop or jump. Frames after it are rendered again.
+                    self.position += nr_used as Ix;
+                    done += nr_used;
+                    self.finish_fade_out();
+                }
+                None => {
+                    self.position += nr_part as Ix;
+                    done += nr_part;
+                }
+            }
         }
         self.shared.position.store(self.position, Ordering::Relaxed);
         self.shared.playing.store(self.playing, Ordering::Relaxed);
     }
 
-    /// Ramp `fade_gain` linearly towards 1 (playing) or 0 (fading out), frame by frame. When a
-    /// fade-out reaches 0 the rest of the block is silent and the pending action is applied.
-    fn apply_fade(&mut self, out: &mut [f32], nr_outputs: usize) {
-        let target = if self.after_fade_out.is_some() {
-            0.0
-        } else {
-            1.0
-        };
-        if self.fade_gain == target {
-            if target == 0.0 {
-                out.fill(0.0);
-                self.finish_fade_out();
+    /// The region that stops or loops playback: the set region, or everything when looping.
+    fn loop_region(&self) -> Option<Region> {
+        self.region.or_else(|| {
+            (self.looping && self.end > 0).then_some(Region {
+                start: 0,
+                end: self.end,
+            })
+        })
+    }
+
+    /// Fade the rendered frames: down to 0 over `fade_out_left` frames while fading out,
+    /// otherwise up towards 1. Returns the number of frames up to and including the one where a
+    /// fade-out reached 0, if it did.
+    fn apply_fade(&mut self, out: &mut [f32], nr_outputs: usize) -> Option<usize> {
+        if self.after_fade_out.is_some() {
+            for (frame_ix, frame) in out.chunks_mut(nr_outputs).enumerate() {
+                self.fade_gain -= self.fade_gain / self.fade_out_left as f32;
+                self.fade_out_left -= 1;
+                for sample in frame.iter_mut() {
+                    *sample *= self.fade_gain;
+                }
+                if self.fade_out_left == 0 {
+                    return Some(frame_ix + 1);
+                }
             }
-            return;
+            return None;
         }
-        let step = if self.fade_frames == 0 {
-            1.0
-        } else {
-            1.0 / self.fade_frames as f32
-        };
-        let mut finished_at = None;
-        for (frame_ix, frame) in out.chunks_mut(nr_outputs).enumerate() {
-            if finished_at.is_some() {
-                frame.fill(0.0);
-                continue;
-            }
-            if target > self.fade_gain {
+        if self.fade_gain < 1.0 {
+            let step = if self.fade_frames == 0 {
+                1.0
+            } else {
+                1.0 / self.fade_frames as f32
+            };
+            for frame in out.chunks_mut(nr_outputs) {
                 self.fade_gain = (self.fade_gain + step).min(1.0);
-            } else if target < self.fade_gain {
-                self.fade_gain = (self.fade_gain - step).max(0.0);
-            }
-            for sample in frame.iter_mut() {
-                *sample *= self.fade_gain;
-            }
-            if target == 0.0 && self.fade_gain == 0.0 {
-                finished_at = Some(frame_ix);
+                for sample in frame.iter_mut() {
+                    *sample *= self.fade_gain;
+                }
             }
         }
-        if finished_at.is_some() {
-            self.finish_fade_out();
-        }
+        None
+    }
+
+    /// Frames a fade-out from the current gain takes.
+    fn fade_out_frames(&self) -> u32 {
+        (self.fade_gain * self.fade_frames as f32).ceil() as u32
     }
 
     fn finish_fade_out(&mut self) {
+        self.fade_gain = 0.0;
         match self.after_fade_out.take() {
             Some(AfterFadeOut::Pause { then_seek }) => {
                 self.playing = false;
-                self.seek_to = then_seek;
+                if let Some(position) = then_seek {
+                    self.position = position;
+                }
             }
-            // The jump happens at the next block; the rest of this block is silent.
-            Some(AfterFadeOut::Seek(position)) => self.seek_to = Some(position),
+            Some(AfterFadeOut::Seek(position)) => self.position = position,
             None => {}
         }
     }
@@ -210,7 +276,8 @@ impl Callback {
     fn apply(&mut self, command: Command) {
         match command {
             Command::Play => {
-                if self.position < self.end {
+                let stop = self.loop_region().map_or(self.end, |region| region.end);
+                if self.position < stop {
                     if !self.playing {
                         self.fade_gain = if self.fade_frames == 0 { 1.0 } else { 0.0 };
                     }
@@ -227,6 +294,9 @@ impl Callback {
                         Some(AfterFadeOut::Seek(position)) => Some(position),
                         _ => None,
                     };
+                    if self.after_fade_out.is_none() {
+                        self.fade_out_left = self.fade_out_frames();
+                    }
                     self.after_fade_out = Some(AfterFadeOut::Pause { then_seek });
                 } else {
                     self.playing = false;
@@ -236,6 +306,9 @@ impl Callback {
                 if let Some(AfterFadeOut::Pause { then_seek }) = &mut self.after_fade_out {
                     *then_seek = Some(position);
                 } else if self.playing && self.fade_frames > 0 {
+                    if self.after_fade_out.is_none() {
+                        self.fade_out_left = self.fade_out_frames();
+                    }
                     self.after_fade_out = Some(AfterFadeOut::Seek(position));
                 } else {
                     self.position = position;
@@ -250,6 +323,10 @@ impl Callback {
                 let _ = self.garbage.push(old);
             }
             Command::SetFadeFrames(frames) => self.fade_frames = frames,
+            Command::SetRegion { region, looping } => {
+                self.region = region.filter(|r| r.end > r.start);
+                self.looping = looping;
+            }
         }
     }
 }

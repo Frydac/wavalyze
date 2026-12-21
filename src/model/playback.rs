@@ -3,13 +3,15 @@
 use anyhow::Result;
 
 use crate::{
-    model::Model,
+    model::{Model, selection_info::SelectionInfoE},
     playback::{PlayRequest, TrackInput},
 };
 
 impl Model {
     /// Pause when playing (the play cursor moves to where playback stopped, so play resumes),
-    /// otherwise play all tracks from the play cursor at the sample rate of the last clicked track.
+    /// otherwise play all tracks at the sample rate of the last clicked track: the selection when
+    /// there is one (from the cursor when it is inside, else from the selection start), otherwise
+    /// from the play cursor.
     pub fn toggle_playback(&mut self) -> Result<()> {
         self.playback.config = self.user_config.playback;
         if self.playback.is_playing() {
@@ -22,7 +24,40 @@ impl Model {
             tracing::info!("Nothing to play");
             return Ok(());
         };
-        self.playback.play(request, self.tracks.play_cursor)
+        self.playback
+            .play(request, self.tracks.play_cursor, self.play_region())
+    }
+
+    /// Set the selection. The play cursor moves to its start when the start changed or the
+    /// cursor is outside it, so play starts there; otherwise (e.g. a pause inside the selection,
+    /// then dragging its end) the cursor stays.
+    pub fn set_selection(&mut self, selection: SelectionInfoE) {
+        let old_start = self.play_region().map(|r| r.start);
+        self.tracks.selection_info = selection;
+        if let Some(region) = self.play_region()
+            && (old_start != Some(region.start) || !region.contains(&self.tracks.play_cursor))
+        {
+            self.tracks.play_cursor = region.start;
+        }
+    }
+
+    pub fn toggle_loop(&mut self) -> Result<()> {
+        self.playback.looping = !self.playback.looping;
+        self.playback.update_region(self.play_region())
+    }
+
+    /// The selection in timeline seconds, when it is longer than one sample (a click makes a
+    /// one-sample selection).
+    pub fn play_region(&self) -> Option<std::ops::Range<f64>> {
+        let SelectionInfoE::IsSelected(selection) = self.tracks.selection_info else {
+            return None;
+        };
+        let range = selection.ix_rng;
+        if range.end - range.start < 2 {
+            return None;
+        }
+        let rate = f64::from(self.tracks.reference_sample_rate()?);
+        Some(range.start as f64 / rate..range.end as f64 / rate)
     }
 
     pub fn set_play_cursor(&mut self, seconds: f64) -> Result<()> {
@@ -38,12 +73,16 @@ impl Model {
             .flatten()
     }
 
-    /// Call once per frame: while playing, page the view along when the playhead leaves it (if
-    /// the setting is on). Returns whether playback is running, so the caller keeps repainting.
+    /// Call once per frame: while playing, keep the engine's region in step with the selection
+    /// and page the view along when the playhead leaves it (if the setting is on). Returns
+    /// whether playback is running, so the caller keeps repainting.
     pub fn follow_playhead(&mut self) -> bool {
         let Some(playhead) = self.playhead() else {
             return false;
         };
+        if let Err(e) = self.playback.update_region(self.play_region()) {
+            tracing::warn!("Playback region: {e:#}");
+        }
         if !self.user_config.playback.follow_playhead {
             return true;
         }
@@ -118,6 +157,50 @@ impl Model {
 /// page of audio follows. `None` when it is visible.
 fn page_start(visible: std::ops::Range<f64>, playhead: f64) -> Option<f64> {
     (!visible.contains(&playhead)).then_some(playhead)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use crate::model::{
+        Model,
+        selection_info::{SelectionInfo, SelectionInfoE},
+    };
+
+    fn selection(start: i64, end: i64) -> SelectionInfoE {
+        SelectionInfoE::IsSelected(SelectionInfo {
+            ix_rng: (start..end).into(),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn a_new_selection_moves_the_play_cursor_to_its_start() {
+        let mut model = Model::default();
+        let buffer = crate::audio::buffer::BufferE::F32(crate::audio::buffer::Buffer::with_size(
+            1000, 32, 4000,
+        ));
+        let buffer_id = model.audio.buffers.insert(std::sync::Arc::new(buffer));
+        model
+            .tracks
+            .add_track_to_end(buffer_id, 1000, &Default::default())
+            .unwrap();
+        model.tracks.play_cursor = 3.0;
+        model.set_selection(selection(500, 1500));
+        assert_eq!(model.tracks.play_cursor, 0.5);
+        // A pause inside the selection moves the cursor; the same selection keeps it.
+        model.tracks.play_cursor = 1.2;
+        model.set_selection(selection(500, 1500));
+        assert_eq!(model.tracks.play_cursor, 1.2);
+        // Moving only the end keeps it; moving the start resets it.
+        model.set_selection(selection(500, 2000));
+        assert_eq!(model.tracks.play_cursor, 1.2);
+        model.set_selection(selection(600, 2000));
+        assert_eq!(model.tracks.play_cursor, 0.6);
+        model.tracks.play_cursor = 1.2;
+        // A click (one sample) does not.
+        model.set_selection(selection(3000, 3001));
+        assert_eq!(model.tracks.play_cursor, 1.2);
+    }
 }
 
 #[cfg(test)]

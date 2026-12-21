@@ -145,6 +145,8 @@ pub struct Playback {
     active: Option<Active>,
     /// Copied from the user config by the model before each play.
     pub config: PlaybackConfig,
+    /// Repeat the region (or everything when there is none). Not saved.
+    pub looping: bool,
 }
 
 /// An open stream and the engine driving it.
@@ -156,6 +158,8 @@ struct Active {
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
     end: Ix,
+    /// Region and loop flag last sent to the engine.
+    region: (Option<engine::Region>, bool),
 }
 
 impl Playback {
@@ -226,6 +230,29 @@ impl Playback {
         Ok(())
     }
 
+    /// Update the region (timeline seconds) and loop flag of the running playback; sends only
+    /// changes, so it can be called every frame.
+    pub fn update_region(&mut self, region: Option<std::ops::Range<f64>>) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active {
+            let rate = active.stream.sample_rate;
+            let region = region.map(|r| engine::Region {
+                start: seconds_to_frame(r.start, rate),
+                end: seconds_to_frame(r.end, rate),
+            });
+            if active.region != (region, self.looping) {
+                active.region = (region, self.looping);
+                active.engine.send(engine::Command::SetRegion {
+                    region,
+                    looping: self.looping,
+                })?;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = region;
+        Ok(())
+    }
+
     pub fn pause(&mut self) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
@@ -235,7 +262,14 @@ impl Playback {
     }
 
     /// Play the request from `start_seconds` on the timeline, or from 0 when that is past the end.
-    pub fn play(&mut self, request: PlayRequest, start_seconds: f64) -> Result<()> {
+    /// With a region (timeline seconds), playback stops at its end, or loops it when
+    /// [`Self::looping`] is on.
+    pub fn play(
+        &mut self,
+        request: PlayRequest,
+        start_seconds: f64,
+        region: Option<std::ops::Range<f64>>,
+    ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if self
@@ -259,6 +293,7 @@ impl Playback {
                     engine,
                     wanted_rate: request.sample_rate,
                     end: 0,
+                    region: (None, false),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -273,11 +308,26 @@ impl Playback {
                 .engine
                 .send(engine::Command::SetFadeFrames(fade_frames))?;
             let end = mixer.end();
-            let start = seconds_to_frame(start_seconds, active.stream.sample_rate);
-            let start = if start < end { start } else { 0 };
+            let rate = active.stream.sample_rate;
+            let region = region.map(|r| engine::Region {
+                start: seconds_to_frame(r.start, rate),
+                end: seconds_to_frame(r.end, rate),
+            });
+            let start = seconds_to_frame(start_seconds, rate);
+            let start = match region {
+                Some(r) if !(r.start..r.end).contains(&start) => r.start,
+                Some(_) => start,
+                None if start < end => start,
+                None => 0,
+            };
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
+            active.region = (region, self.looping);
+            active.engine.send(engine::Command::SetRegion {
+                region,
+                looping: self.looping,
+            })?;
             active.engine.send(engine::Command::Seek(start))?;
             active.engine.send(engine::Command::Play)?;
             active.end = end;

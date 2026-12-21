@@ -1,14 +1,21 @@
 //! The play cursor (where playback starts) and the playhead (where it is) on a waveform.
 
-use crate::{model::Model, view::util::rpc};
+use crate::{
+    model::{Action, Model, selection_info::SelectionInfoE},
+    view::util::rpc,
+};
 
 // NOTE: fixed for now; could move to the theme colors with the transport (plan step 9).
 pub(crate) const PLAY_CURSOR_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 160, 40);
 pub(crate) const PLAYHEAD_COLOR: egui::Color32 = egui::Color32::from_rgb(60, 200, 90);
 
-/// A plain click (no drag, no Shift or Ctrl) sets the play cursor at the nearest sample.
+/// A plain click (no drag, no Shift or Ctrl) sets the play cursor at the nearest sample and
+/// clears the selection.
 pub fn handle_click(ui: &egui::Ui, model: &mut Model, response: &egui::Response) {
-    if !response.clicked() || ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+    if !response.clicked()
+        || response.double_clicked()
+        || ui.input(|i| i.modifiers.shift || i.modifiers.command)
+    {
         return;
     }
     let Some(pos) = response.interact_pointer_pos() else {
@@ -23,7 +30,8 @@ pub fn handle_click(ui: &egui::Ui, model: &mut Model, response: &egui::Response)
     let seconds = sample_ix.round() / f64::from(rate);
     model
         .actions
-        .push(crate::model::Action::SetPlayCursor(seconds));
+        .push(Action::SetSelection(SelectionInfoE::NotSelected));
+    model.actions.push(Action::SetPlayCursor(seconds));
 }
 
 pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {

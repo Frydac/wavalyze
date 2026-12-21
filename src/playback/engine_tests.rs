@@ -134,8 +134,8 @@ fn pause_fades_out_then_stops() {
         vec![0.75, 0.5, 0.25, 0.0, 0.0, 0.0]
     );
     assert!(!engine.is_playing());
-    // The fade-out frames were played: the position includes them.
-    assert_eq!(engine.position(), 14);
+    // The position is where the fade-out ended.
+    assert_eq!(engine.position(), 12);
     assert_eq!(block(&mut callback, 2), vec![0.0, 0.0]);
 }
 
@@ -161,11 +161,10 @@ fn seek_while_playing_fades_out_jumps_and_fades_in() {
     engine.send(Command::Play).unwrap();
     block(&mut callback, 4);
     engine.send(Command::Seek(60)).unwrap();
-    // Fade out on the old position, silence for the rest of the block.
-    assert_eq!(block(&mut callback, 3), vec![0.5, 0.0, 0.0]);
-    // Next block starts at the new position and fades in.
-    assert_eq!(block(&mut callback, 3), vec![1.0, 2.0, 2.0]);
-    assert_eq!(engine.position(), 63);
+    // Fade out on the old position, then the same block goes on at the new one, fading in.
+    assert_eq!(block(&mut callback, 3), vec![0.5, 0.0, 1.0]);
+    assert_eq!(block(&mut callback, 3), vec![2.0, 2.0, 2.0]);
+    assert_eq!(engine.position(), 64);
 }
 
 #[test]
@@ -193,4 +192,122 @@ fn play_during_a_pause_fade_fades_back_in() {
     engine.send(Command::Play).unwrap();
     assert_eq!(block(&mut callback, 3), vec![0.75, 1.0, 1.0]);
     assert!(engine.is_playing());
+}
+
+fn ramp(nr_frames: usize) -> Box<Mixer> {
+    mono_mixer(&(0..nr_frames).map(|n| n as f32).collect::<Vec<_>>())
+}
+
+fn region(start: Ix, end: Ix) -> Option<Region> {
+    Some(Region { start, end })
+}
+
+#[test]
+fn a_region_stops_at_its_end() {
+    let (mut engine, mut callback) = new(1);
+    engine.send(Command::SetMixer(ramp(100))).unwrap();
+    engine
+        .send(Command::SetRegion {
+            region: region(10, 13),
+            looping: false,
+        })
+        .unwrap();
+    engine.send(Command::Seek(10)).unwrap();
+    engine.send(Command::Play).unwrap();
+    assert_eq!(block(&mut callback, 5), vec![10.0, 11.0, 12.0, 0.0, 0.0]);
+    assert!(!engine.is_playing());
+    assert_eq!(engine.position(), 13);
+}
+
+#[test]
+fn a_loop_repeats_without_a_gap() {
+    let (mut engine, mut callback) = new(1);
+    engine.send(Command::SetMixer(ramp(100))).unwrap();
+    engine
+        .send(Command::SetRegion {
+            region: region(10, 13),
+            looping: true,
+        })
+        .unwrap();
+    engine.send(Command::Seek(11)).unwrap();
+    engine.send(Command::Play).unwrap();
+    assert_eq!(
+        block(&mut callback, 7),
+        vec![11.0, 12.0, 10.0, 11.0, 12.0, 10.0, 11.0]
+    );
+    assert!(engine.is_playing());
+    assert_eq!(engine.position(), 12);
+}
+
+#[test]
+fn a_loop_fades_out_to_its_end_and_in_from_its_start() {
+    let (mut engine, mut callback) = faded(2, 100);
+    engine
+        .send(Command::SetRegion {
+            region: region(0, 6),
+            looping: true,
+        })
+        .unwrap();
+    engine.send(Command::Play).unwrap();
+    // In over 2 frames, out over the last 2 frames before the end, then in again.
+    assert_eq!(
+        block(&mut callback, 8),
+        vec![0.5, 1.0, 1.0, 1.0, 0.5, 0.0, 0.5, 1.0]
+    );
+    assert_eq!(engine.position(), 2);
+}
+
+#[test]
+fn looping_without_a_region_repeats_everything() {
+    let (mut engine, mut callback) = new(1);
+    engine.send(Command::SetMixer(ramp(3))).unwrap();
+    engine
+        .send(Command::SetRegion {
+            region: None,
+            looping: true,
+        })
+        .unwrap();
+    engine.send(Command::Play).unwrap();
+    assert_eq!(
+        block(&mut callback, 7),
+        vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0]
+    );
+}
+
+#[test]
+fn a_one_frame_loop_with_fades_still_advances() {
+    let (mut engine, mut callback) = faded(64, 100);
+    engine
+        .send(Command::SetRegion {
+            region: region(5, 6),
+            looping: true,
+        })
+        .unwrap();
+    engine.send(Command::Seek(5)).unwrap();
+    engine.send(Command::Play).unwrap();
+    let out = block(&mut callback, 8);
+    assert!(out.iter().all(|s| s.is_finite()), "{out:?}");
+    assert!(engine.is_playing());
+}
+
+#[test]
+fn turning_the_loop_off_while_playing_stops_at_the_region_end() {
+    let (mut engine, mut callback) = new(1);
+    engine.send(Command::SetMixer(ramp(100))).unwrap();
+    engine
+        .send(Command::SetRegion {
+            region: region(0, 4),
+            looping: true,
+        })
+        .unwrap();
+    engine.send(Command::Play).unwrap();
+    assert_eq!(block(&mut callback, 6), vec![0.0, 1.0, 2.0, 3.0, 0.0, 1.0]);
+    engine
+        .send(Command::SetRegion {
+            region: region(0, 4),
+            looping: false,
+        })
+        .unwrap();
+    assert_eq!(block(&mut callback, 4), vec![2.0, 3.0, 0.0, 0.0]);
+    assert!(!engine.is_playing());
 }

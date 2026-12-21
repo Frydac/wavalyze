@@ -504,6 +504,14 @@ impl View {
                     });
                 });
                 ui.add_space(16.0);
+                // NOTE: grows into the transport in plan step 9.
+                if ui
+                    .selectable_label(self.model.playback.looping, "Loop")
+                    .on_hover_text("Loop the selection, or everything without one (L)")
+                    .clicked()
+                {
+                    self.model.actions.push(Action::ToggleLoop);
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let show = self.model.user_config.view.show_right_panel;
