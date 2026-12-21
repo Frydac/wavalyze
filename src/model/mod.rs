@@ -83,6 +83,8 @@ pub struct Model {
     /// A track dropped onto another, awaiting confirmation; the view shows a
     /// context menu while `Some` so reorder drags don't trigger accidental diffs.
     pub pending_track_diff: Option<pending_track_diff::PendingTrackDiff>,
+    /// Audio output (native only for now).
+    pub playback: crate::playback::Playback,
 }
 
 impl Default for Model {
@@ -104,6 +106,7 @@ impl Default for Model {
             pending_diff_pairing: None,
             pending_drop_choice: None,
             pending_track_diff: None,
+            playback: crate::playback::Playback::default(),
         }
     }
 }

@@ -34,6 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$(cat rust-toolchain)" --profile minimal --component rustfmt --component clippy
+      - run: sudo apt-get update && sudo apt-get install libasound2-dev
       - run: cargo check --quiet --workspace --all-targets
 
   check_wasm:
@@ -56,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$(cat rust-toolchain)" --profile minimal --component rustfmt --component clippy
-      - run: sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+      - run: sudo apt-get update && sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libasound2-dev
       - run: cargo test --quiet --workspace --all-targets --all-features
 
   doc_test:
@@ -65,6 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$(cat rust-toolchain)" --profile minimal
+      - run: sudo apt-get update && sudo apt-get install libasound2-dev
       - run: cargo test --quiet --workspace --doc
 
   fmt:
@@ -81,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$(cat rust-toolchain)" --profile minimal --component clippy
+      - run: sudo apt-get update && sudo apt-get install libasound2-dev
       - run: cargo clippy --quiet --workspace --all-targets --all-features -- -D warnings -W clippy::all
 
   trunk:

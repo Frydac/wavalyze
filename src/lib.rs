@@ -12,6 +12,7 @@ pub mod generator;
 pub mod log;
 pub mod math;
 pub mod model;
+pub mod playback;
 pub mod pos;
 pub mod rect;
 pub mod sample;

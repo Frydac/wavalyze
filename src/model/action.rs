@@ -217,6 +217,10 @@ pub enum Action {
     /// Set global processing block size, clamped to at least one sample.
     SetBlockSize(u64),
 
+    // Playback
+    /// Start or stop the debug test tone on the default output device.
+    SetTestTone(bool),
+
     // Selection and hover
     /// Update the shared sample-range selection.
     SetSelection(SelectionInfoE),
@@ -421,6 +425,13 @@ impl Action {
             }
             Action::SetBlockSize(block_size) => {
                 model.set_block_size(block_size);
+            }
+            Action::SetTestTone(on) => {
+                // Log instead of returning the error: a missing audio device must not drop the
+                // other queued actions.
+                if let Err(e) = model.playback.set_test_tone(on) {
+                    tracing::warn!("Test tone: {e:#}");
+                }
             }
             Action::SetFileColor { file_id, color } => {
                 model.files.set_color(file_id, color);
