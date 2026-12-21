@@ -220,6 +220,8 @@ pub enum Action {
     // Playback
     /// Start or stop the debug test tone on the default output device.
     SetTestTone(bool),
+    /// Pause, or play the file of the last clicked track.
+    TogglePlayback,
 
     // Selection and hover
     /// Update the shared sample-range selection.
@@ -431,6 +433,12 @@ impl Action {
                 // other queued actions.
                 if let Err(e) = model.playback.set_test_tone(on) {
                     tracing::warn!("Test tone: {e:#}");
+                }
+            }
+            Action::TogglePlayback => {
+                // Logged, not returned, for the same reason as the test tone.
+                if let Err(e) = model.toggle_playback() {
+                    tracing::warn!("Playback: {e:#}");
                 }
             }
             Action::SetFileColor { file_id, color } => {

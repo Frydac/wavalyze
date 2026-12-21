@@ -15,6 +15,7 @@ pub mod hover_info;
 pub mod jobs;
 pub mod pending_drop;
 pub mod pending_track_diff;
+mod playback;
 pub mod ruler;
 pub mod selection_info;
 pub mod shortcuts;

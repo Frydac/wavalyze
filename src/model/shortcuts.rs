@@ -20,10 +20,11 @@ pub enum ShortcutAction {
     ZoomToFull,
     FillScreenHeight,
     RecenterYAll,
+    PlayPause,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -32,6 +33,7 @@ impl ShortcutAction {
         Self::ZoomToFull,
         Self::FillScreenHeight,
         Self::RecenterYAll,
+        Self::PlayPause,
     ];
 
     pub fn label(self) -> &'static str {
@@ -44,6 +46,7 @@ impl ShortcutAction {
             Self::ZoomToFull => "Reset X Zoom",
             Self::FillScreenHeight => "Fill Screen Height",
             Self::RecenterYAll => "Recenter Y",
+            Self::PlayPause => "Play/Pause",
         }
     }
 }
@@ -262,6 +265,9 @@ impl ShortcutConfig {
             (ShortcutAction::RecenterYAll, ShortcutScope::OneHand) => {
                 ShortcutBinding::new(action, "Y").with_scope(scope)
             }
+            (ShortcutAction::PlayPause, scope) => {
+                ShortcutBinding::new(action, "Space").with_scope(scope)
+            }
         }
     }
 
@@ -402,6 +408,7 @@ fn dispatch_scoped_shortcuts(
                         actions.push(Action::SetEqualHeightLayout(true))
                     }
                     ShortcutAction::RecenterYAll => actions.push(Action::RecenterYAll),
+                    ShortcutAction::PlayPause => actions.push(Action::TogglePlayback),
                 }
             }
         }

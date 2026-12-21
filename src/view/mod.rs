@@ -110,6 +110,7 @@ impl View {
         if self.model.drain_action_messages() {
             ctx.request_repaint();
         }
+        self.model.playback.collect_garbage();
         if self.model.job_mgr.pending() > 0 {
             ctx.request_repaint();
         }

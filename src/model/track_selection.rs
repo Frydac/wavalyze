@@ -60,6 +60,11 @@ impl TrackSelection {
         self.selected.contains(&track_id)
     }
 
+    /// Last plainly clicked or toggled track.
+    pub fn anchor(&self) -> Option<TrackId> {
+        self.anchor
+    }
+
     pub fn selected_ids(&self) -> impl Iterator<Item = TrackId> + '_ {
         self.selected.iter().copied()
     }

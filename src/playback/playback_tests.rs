@@ -1,0 +1,93 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::audio::buffer::Buffer;
+
+fn track(data: &[f32], role: Option<Id>) -> TrackInput {
+    let mut buffer = Buffer::<f32>::new(48_000, 32);
+    buffer.data = data.to_vec();
+    TrackInput {
+        buffer: Arc::new(BufferE::F32(buffer)),
+        role,
+        offset: 0,
+    }
+}
+
+fn render(mixer: &Mixer, nr_frames: usize) -> Vec<f32> {
+    let mut out = vec![f32::NAN; nr_frames * mixer.nr_outputs];
+    mixer.render(0, &mut out);
+    out
+}
+
+#[test]
+fn stereo_file_without_roles_plays_left_right() {
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![track(&[0.1], None), track(&[0.2], None)],
+    };
+    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
+    assert_eq!(render(&mixer, 1), vec![0.1, 0.2]);
+}
+
+#[test]
+fn single_track_plays_on_both_sides() {
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![track(&[0.5], None)],
+    };
+    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight);
+    assert_eq!(render(&mixer, 1), vec![0.5, 0.5]);
+}
+
+#[test]
+fn extra_device_outputs_stay_silent() {
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![
+            track(&[0.1], Some(Id::Left)),
+            track(&[0.2], Some(Id::Right)),
+        ],
+    };
+    let mixer = build_mixer(&request, 4, MonoTarget::LeftRight);
+    assert_eq!(render(&mixer, 1), vec![0.1, 0.2, 0.0, 0.0]);
+}
+
+#[test]
+fn track_offset_is_kept() {
+    let mut input = track(&[1.0, 2.0], None);
+    input.offset = 1;
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![input],
+    };
+    let mixer = build_mixer(&request, 1, MonoTarget::LeftRight);
+    assert_eq!(mixer.sources[0].offset, 1);
+}
+
+/// Needs a real output device; run with `cargo test plays_on_the_device -- --ignored`.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "needs an audio output device"]
+fn plays_on_the_device_and_moves_the_playhead() {
+    let rate = 48_000;
+    let sine: Vec<f32> = (0..rate / 2)
+        .map(|n| 0.1 * (n as f32 * 660.0 * std::f32::consts::TAU / rate as f32).sin())
+        .collect();
+    let mut playback = Playback::default();
+    playback
+        .play(PlayRequest {
+            sample_rate: rate,
+            tracks: vec![track(&sine, None)],
+        })
+        .expect("playback starts");
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    let position = playback.position().expect("stream is open");
+    assert!(position > 0, "playhead did not move");
+    assert!(playback.is_playing());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        !playback.is_playing(),
+        "stops at the end, position {:?}",
+        playback.position()
+    );
+}

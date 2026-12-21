@@ -62,6 +62,16 @@ impl Mixer {
         }
     }
 
+    /// Timeline index just past the last sample of any source; 0 without sources.
+    pub fn end(&self) -> Ix {
+        self.sources
+            .iter()
+            .map(|s| s.buffer.nr_samples() as Ix - s.offset)
+            .max()
+            .unwrap_or(0)
+            .max(0)
+    }
+
     /// A muted source is silent. When any unmuted source is soloed, only soloed sources play.
     pub fn is_audible(&self, source_ix: usize) -> bool {
         let source = &self.sources[source_ix];
