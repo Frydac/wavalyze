@@ -35,6 +35,9 @@ pub struct PlaybackConfig {
     pub mono: MonoTarget,
     /// Page the view along when the playhead leaves it.
     pub follow_playhead: bool,
+    /// Pause moves the play cursor to where playback stopped, so play resumes there. Off (the
+    /// default): the cursor stays where play started, so play/pause/play repeats the same part.
+    pub pause_moves_cursor: bool,
 }
 
 impl Default for PlaybackConfig {
@@ -43,6 +46,7 @@ impl Default for PlaybackConfig {
             fade_ms: 5.0,
             mono: MonoTarget::default(),
             follow_playhead: true,
+            pause_moves_cursor: false,
         }
     }
 }
@@ -130,6 +134,16 @@ pub fn build_mixer(
     Ok(mixer)
 }
 
+/// dB to linear gain; at [`Playback::MIN_GAIN_DB`] it is silent.
+#[cfg(not(target_arch = "wasm32"))]
+fn db_to_gain(db: f32) -> f32 {
+    if db <= Playback::MIN_GAIN_DB {
+        0.0
+    } else {
+        10f32.powf(db / 20.0)
+    }
+}
+
 /// Nearest output frame for a timeline time; negative times start at 0.
 #[cfg(not(target_arch = "wasm32"))]
 fn seconds_to_frame(seconds: f64, sample_rate: u32) -> Ix {
@@ -147,6 +161,8 @@ pub struct Playback {
     pub config: PlaybackConfig,
     /// Repeat the region (or everything when there is none). Not saved.
     pub looping: bool,
+    /// Gain on all outputs in dB. Not saved. Set with [`Self::set_master_gain_db`].
+    master_gain_db: f32,
 }
 
 /// An open stream and the engine driving it.
@@ -158,11 +174,14 @@ struct Active {
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
     end: Ix,
-    /// Region and loop flag last sent to the engine.
-    region: (Option<engine::Region>, bool),
+    /// Region of the current play, kept when looping is switched.
+    region: Option<engine::Region>,
 }
 
 impl Playback {
+    pub const MIN_GAIN_DB: f32 = -60.0;
+    pub const MAX_GAIN_DB: f32 = 12.0;
+
     pub fn is_test_tone_playing(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self.test_tone.is_some();
@@ -214,43 +233,56 @@ impl Playback {
         return None;
     }
 
-    /// Move the playhead while playing (with a fade). Does nothing when not playing.
-    pub fn seek_seconds(&mut self, seconds: f64) -> Result<()> {
+    /// Turn looping on or off, also for the running playback (its region stays).
+    pub fn set_looping(&mut self, looping: bool) -> Result<()> {
+        self.looping = looping;
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(active) = &mut self.active
-            && active.engine.is_playing()
-        {
-            let frame = seconds_to_frame(seconds, active.stream.sample_rate);
-            if frame < active.end {
-                active.engine.send(engine::Command::Seek(frame))?;
-            }
+        if let Some(active) = &mut self.active {
+            active.engine.send(engine::Command::SetRegion {
+                region: active.region,
+                looping,
+            })?;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = seconds;
         Ok(())
     }
 
-    /// Update the region (timeline seconds) and loop flag of the running playback; sends only
-    /// changes, so it can be called every frame.
-    pub fn update_region(&mut self, region: Option<std::ops::Range<f64>>) -> Result<()> {
+    pub fn master_gain_db(&self) -> f32 {
+        self.master_gain_db
+    }
+
+    /// Set the gain on all outputs; applies right away while playing (ramped).
+    pub fn set_master_gain_db(&mut self, db: f32) -> Result<()> {
+        self.master_gain_db = db.clamp(Self::MIN_GAIN_DB, Self::MAX_GAIN_DB);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
-            let rate = active.stream.sample_rate;
-            let region = region.map(|r| engine::Region {
-                start: seconds_to_frame(r.start, rate),
-                end: seconds_to_frame(r.end, rate),
-            });
-            if active.region != (region, self.looping) {
-                active.region = (region, self.looping);
-                active.engine.send(engine::Command::SetRegion {
-                    region,
-                    looping: self.looping,
-                })?;
-            }
+            active
+                .engine
+                .send(engine::Command::SetMasterGain(db_to_gain(
+                    self.master_gain_db,
+                )))?;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = region;
         Ok(())
+    }
+
+    /// Highest output level in dBFS since the last [`Self::reset_peak`]; above 0 it clipped.
+    /// `None` before any sound.
+    pub fn peak_db(&self) -> Option<f32> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self
+            .active
+            .as_ref()
+            .map(|a| a.engine.peak())
+            .filter(|&peak| peak > 0.0)
+            .map(|peak| 20.0 * peak.log10());
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
+    pub fn reset_peak(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &self.active {
+            active.engine.reset_peak();
+        }
     }
 
     pub fn pause(&mut self) -> Result<()> {
@@ -293,10 +325,15 @@ impl Playback {
                     engine,
                     wanted_rate: request.sample_rate,
                     end: 0,
-                    region: (None, false),
+                    region: None,
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
+            active
+                .engine
+                .send(engine::Command::SetMasterGain(db_to_gain(
+                    self.master_gain_db,
+                )))?;
             let mixer = build_mixer(
                 &request,
                 active.stream.nr_outputs,
@@ -323,7 +360,7 @@ impl Playback {
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            active.region = (region, self.looping);
+            active.region = region;
             active.engine.send(engine::Command::SetRegion {
                 region,
                 looping: self.looping,

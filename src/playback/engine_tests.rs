@@ -311,3 +311,36 @@ fn turning_the_loop_off_while_playing_stops_at_the_region_end() {
     assert_eq!(block(&mut callback, 4), vec![2.0, 3.0, 0.0, 0.0]);
     assert!(!engine.is_playing());
 }
+
+#[test]
+fn master_gain_ramps_while_playing_and_jumps_when_stopped() {
+    let (mut engine, mut callback) = new(1);
+    engine.send(Command::SetMixer(ones(10_000))).unwrap();
+    engine.send(Command::SetMasterGain(0.5)).unwrap();
+    engine.send(Command::Play).unwrap();
+    assert_eq!(block(&mut callback, 2), vec![0.5, 0.5]);
+    engine.send(Command::SetMasterGain(1.0)).unwrap();
+    let out = block(&mut callback, GAIN_RAMP_FRAMES as usize + 2);
+    assert!(out[0] > 0.5 && out[0] < 0.51, "{}", out[0]);
+    assert!(out.windows(2).all(|w| w[1] >= w[0]));
+    assert_eq!(out[out.len() - 1], 1.0);
+}
+
+#[test]
+fn the_peak_is_held_until_reset() {
+    let (mut engine, mut callback) = new(1);
+    engine
+        .send(Command::SetMixer(mono_mixer(&[0.5, -1.5, 0.5, 2.0])))
+        .unwrap();
+    engine.send(Command::Play).unwrap();
+    block(&mut callback, 1);
+    assert_eq!(engine.peak(), 0.5);
+    block(&mut callback, 1);
+    assert_eq!(engine.peak(), 1.5);
+    block(&mut callback, 1);
+    assert_eq!(engine.peak(), 1.5, "held");
+    engine.reset_peak();
+    assert_eq!(engine.peak(), 0.0);
+    block(&mut callback, 1);
+    assert_eq!(engine.peak(), 2.0);
+}

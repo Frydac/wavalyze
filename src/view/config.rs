@@ -116,6 +116,13 @@ pub fn show_config(ui: &mut egui::Ui, config: &mut model::Config) {
                 .checkbox(&mut playback.follow_playhead, "Follow playhead")
                 .on_hover_text("Page the view along when the playhead leaves it.")
                 .changed();
+            changed |= ui
+                .checkbox(&mut playback.pause_moves_cursor, "Pause moves the play cursor")
+                .on_hover_text(
+                    "On: play resumes where it paused. Off: the cursor stays where play started, \
+                     so play/pause/play repeats the same part.",
+                )
+                .changed();
             if changed {
                 config.save_to_storage();
             }

@@ -1,0 +1,114 @@
+//! Transport bar above the tool bar: play/pause, loop, time, master gain and clip light. Icons
+//! come from egui's built-in emoji fonts.
+
+use crate::{
+    model::{Action, Model},
+    playback::Playback,
+};
+
+const CLIP_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 40, 40);
+
+pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
+    let playing = model.playback.is_playing();
+    if ui
+        .button(if playing { "⏸" } else { "⏵" })
+        .on_hover_text(if playing {
+            "Pause (Space)"
+        } else {
+            "Play (Space)"
+        })
+        .clicked()
+    {
+        model.actions.push(Action::TogglePlayback);
+    }
+    if ui
+        .selectable_label(model.playback.looping, "🔁")
+        .on_hover_text("Loop the selection, or everything without one (L)")
+        .clicked()
+    {
+        model.actions.push(Action::ToggleLoop);
+    }
+
+    let (seconds, what) = match model.playhead() {
+        Some(playhead) => (playhead, "Playhead"),
+        None => (model.tracks.play_cursor, "Play cursor (where play starts)"),
+    };
+    ui.separator();
+    ui.monospace(format_time(seconds)).on_hover_text(what);
+
+    ui.separator();
+    ui.label("🔊").on_hover_text("Master gain");
+    let mut gain_db = model.playback.master_gain_db();
+    let response = ui
+        .add(
+            egui::DragValue::new(&mut gain_db)
+                .speed(0.1)
+                .range(Playback::MIN_GAIN_DB..=Playback::MAX_GAIN_DB)
+                .fixed_decimals(1)
+                .custom_formatter(|db, _| {
+                    if db <= f64::from(Playback::MIN_GAIN_DB) {
+                        "-inf dB".to_owned()
+                    } else {
+                        format!("{db:+.1} dB")
+                    }
+                }),
+        )
+        .on_hover_text("Master gain on all outputs. Double-click to type; right-click for 0 dB.");
+    if response.changed() {
+        model.actions.push(Action::SetMasterGain(gain_db));
+    }
+    if response.secondary_clicked() {
+        model.actions.push(Action::SetMasterGain(0.0));
+    }
+
+    let peak_db = model.playback.peak_db();
+    let over = peak_db.filter(|&db| db > 0.0);
+    let text = match over {
+        // At least 0.1, so a clip never reads as +0.0.
+        Some(db) => format!("CLIP +{:.1} dB", db.max(0.1)),
+        None => "CLIP".to_owned(),
+    };
+    let text = egui::RichText::new(text).small().strong();
+    let text = if over.is_some() {
+        text.color(egui::Color32::WHITE)
+            .background_color(CLIP_COLOR)
+    } else {
+        text.weak()
+    };
+    let peak_text = match peak_db {
+        Some(db) => format!("Peak {db:+.1} dBFS since the last reset."),
+        None => "No sound since the last reset.".to_owned(),
+    };
+    if ui
+        .add(egui::Label::new(text).sense(egui::Sense::click()))
+        .on_hover_text(format!(
+            "Lights when the output goes past full scale, showing how far. {peak_text} \
+             Click to reset."
+        ))
+        .clicked()
+    {
+        model.actions.push(Action::ResetPeak);
+    }
+}
+
+/// `m:ss.mmm`, with a minus sign before the timeline start.
+fn format_time(seconds: f64) -> String {
+    let sign = if seconds < 0.0 { "-" } else { "" };
+    let total_ms = (seconds.abs() * 1000.0).round() as u64;
+    let (minutes, ms) = (total_ms / 60_000, total_ms % 60_000);
+    format!("{sign}{minutes}:{:02}.{:03}", ms / 1000, ms % 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_time;
+
+    #[test]
+    fn formats_minutes_seconds_and_milliseconds() {
+        assert_eq!(format_time(0.0), "0:00.000");
+        assert_eq!(format_time(61.5), "1:01.500");
+        assert_eq!(format_time(59.9996), "1:00.000");
+        assert_eq!(format_time(-0.25), "-0:00.250");
+        assert_eq!(format_time(3600.0), "60:00.000");
+    }
+}

@@ -222,10 +222,14 @@ pub enum Action {
     SetTestTone(bool),
     /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
-    /// Set the play cursor (timeline seconds); while playing, playback jumps there.
+    /// Set the play cursor (timeline seconds), where the next play starts.
     SetPlayCursor(f64),
     /// Loop the selection (or everything) on or off.
     ToggleLoop,
+    /// Gain on all playback outputs, in dB.
+    SetMasterGain(f32),
+    /// Clear the held peak (and the clip light).
+    ResetPeak,
 
     // Selection and hover
     /// Update the shared sample-range selection.
@@ -445,16 +449,18 @@ impl Action {
                     tracing::warn!("Playback: {e:#}");
                 }
             }
+            Action::SetMasterGain(db) => {
+                if let Err(e) = model.playback.set_master_gain_db(db) {
+                    tracing::warn!("Playback: {e:#}");
+                }
+            }
+            Action::ResetPeak => model.playback.reset_peak(),
             Action::ToggleLoop => {
                 if let Err(e) = model.toggle_loop() {
                     tracing::warn!("Playback: {e:#}");
                 }
             }
-            Action::SetPlayCursor(seconds) => {
-                if let Err(e) = model.set_play_cursor(seconds) {
-                    tracing::warn!("Playback: {e:#}");
-                }
-            }
+            Action::SetPlayCursor(seconds) => model.set_play_cursor(seconds),
             Action::SetFileColor { file_id, color } => {
                 model.files.set_color(file_id, color);
             }
@@ -766,6 +772,7 @@ impl Action {
             | Action::ZoomY { .. }
             | Action::SetHoverInfo(_)
             | Action::SetSelection(_)
+            | Action::SetMasterGain(_)
             | Action::SetFileColor { .. }
             | Action::SetFileSampleIxOffset { .. }
             | Action::SetTrackSampleIxOffset { .. }

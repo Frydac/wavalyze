@@ -8,14 +8,17 @@ use crate::{
 };
 
 impl Model {
-    /// Pause when playing (the play cursor moves to where playback stopped, so play resumes),
+    /// Pause when playing (the play cursor stays where play started, unless the setting moves it to
+    /// where playback stopped),
     /// otherwise play all tracks at the sample rate of the last clicked track: the selection when
     /// there is one (from the cursor when it is inside, else from the selection start), otherwise
     /// from the play cursor.
     pub fn toggle_playback(&mut self) -> Result<()> {
         self.playback.config = self.user_config.playback;
         if self.playback.is_playing() {
-            if let Some(position) = self.playback.position_seconds() {
+            if self.user_config.playback.pause_moves_cursor
+                && let Some(position) = self.playback.position_seconds()
+            {
                 self.tracks.play_cursor = position;
             }
             return self.playback.pause();
@@ -28,13 +31,14 @@ impl Model {
             .play(request, self.tracks.play_cursor, self.play_region())
     }
 
-    /// Set the selection. The play cursor moves to its start when the start changed or the
-    /// cursor is outside it, so play starts there; otherwise (e.g. a pause inside the selection,
-    /// then dragging its end) the cursor stays.
+    /// Set the selection. When not playing, the play cursor moves to its start when the start
+    /// changed or the cursor is outside it, so play starts there; otherwise (e.g. a pause inside
+    /// the selection, then dragging its end) the cursor stays. While playing it never moves.
     pub fn set_selection(&mut self, selection: SelectionInfoE) {
         let old_start = self.play_region().map(|r| r.start);
         self.tracks.selection_info = selection;
-        if let Some(region) = self.play_region()
+        if !self.playback.is_playing()
+            && let Some(region) = self.play_region()
             && (old_start != Some(region.start) || !region.contains(&self.tracks.play_cursor))
         {
             self.tracks.play_cursor = region.start;
@@ -42,8 +46,7 @@ impl Model {
     }
 
     pub fn toggle_loop(&mut self) -> Result<()> {
-        self.playback.looping = !self.playback.looping;
-        self.playback.update_region(self.play_region())
+        self.playback.set_looping(!self.playback.looping)
     }
 
     /// The selection in timeline seconds, when it is longer than one sample (a click makes a
@@ -60,9 +63,9 @@ impl Model {
         Some(range.start as f64 / rate..range.end as f64 / rate)
     }
 
-    pub fn set_play_cursor(&mut self, seconds: f64) -> Result<()> {
+    /// Set where the next play starts; playback that is running goes on.
+    pub fn set_play_cursor(&mut self, seconds: f64) {
         self.tracks.play_cursor = seconds;
-        self.playback.seek_seconds(seconds)
     }
 
     /// Where the playhead is while playing, in timeline seconds.
@@ -73,16 +76,12 @@ impl Model {
             .flatten()
     }
 
-    /// Call once per frame: while playing, keep the engine's region in step with the selection
-    /// and page the view along when the playhead leaves it (if the setting is on). Returns
+    /// Call once per frame: while playing, page the view along when the playhead leaves it (if the setting is on). Returns
     /// whether playback is running, so the caller keeps repainting.
     pub fn follow_playhead(&mut self) -> bool {
         let Some(playhead) = self.playhead() else {
             return false;
         };
-        if let Err(e) = self.playback.update_region(self.play_region()) {
-            tracing::warn!("Playback region: {e:#}");
-        }
         if !self.user_config.playback.follow_playhead {
             return true;
         }

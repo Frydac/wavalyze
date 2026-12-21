@@ -21,6 +21,8 @@ pub mod selection_info;
 pub mod track;
 pub mod track_sidebar_header;
 pub mod tracks_panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod transport;
 pub mod util;
 pub mod value_ruler2;
 
@@ -504,14 +506,6 @@ impl View {
                     });
                 });
                 ui.add_space(16.0);
-                // NOTE: grows into the transport in plan step 9.
-                if ui
-                    .selectable_label(self.model.playback.looping, "Loop")
-                    .on_hover_text("Loop the selection, or everything without one (L)")
-                    .clicked()
-                {
-                    self.model.actions.push(Action::ToggleLoop);
-                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let show = self.model.user_config.view.show_right_panel;
@@ -606,6 +600,12 @@ impl View {
     fn ui_central_panel(&mut self, ctx: &egui::Context) -> Result<()> {
         egui::CentralPanel::default().show(ctx, |ui| {
             let top_width = ui.available_width().max(0.0);
+            #[cfg(not(target_arch = "wasm32"))]
+            ui.allocate_ui([top_width, TOP_TOOL_BAR_HEIGHT].into(), |ui| {
+                ui.horizontal(|ui| transport::ui(ui, &mut self.model));
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            ui.separator();
             ui.allocate_ui([top_width, TOP_TOOL_BAR_HEIGHT].into(), |ui| {
                 self.ui_top_panel_tool_bar(ui, ctx);
                 // ui.painter().rect(ui.min_rect().shrink(1.0), 0.0, egui::Color32::TRANSPARENT, egui::Stroke::new(1.0, egui::Color32::LIGHT_BLUE));

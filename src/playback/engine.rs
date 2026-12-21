@@ -7,7 +7,7 @@
 
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
 };
 
 use super::mixer::Mixer;
@@ -15,6 +15,8 @@ use crate::audio::sample::Ix;
 
 const COMMAND_CAPACITY: usize = 64;
 const GARBAGE_CAPACITY: usize = 16;
+/// Master gain changes ramp over this many frames, to avoid zipper noise.
+const GAIN_RAMP_FRAMES: u32 = 512;
 
 #[derive(Debug)]
 pub enum Command {
@@ -32,6 +34,8 @@ pub enum Command {
         region: Option<Region>,
         looping: bool,
     },
+    /// Linear gain on all outputs, ramped.
+    SetMasterGain(f32),
 }
 
 /// A part of the timeline, `start..end` in frames.
@@ -55,6 +59,9 @@ enum AfterFadeOut {
 struct Shared {
     position: AtomicI64,
     playing: AtomicBool,
+    /// Highest absolute output sample since the UI last reset it, as `f32` bits. For
+    /// non-negative floats the bits sort like the values, so `fetch_max` works on them.
+    peak: AtomicU32,
 }
 
 /// UI-thread handle of a running engine.
@@ -84,6 +91,9 @@ pub struct Callback {
     fade_out_left: u32,
     region: Option<Region>,
     looping: bool,
+    master_gain: f32,
+    master_gain_target: f32,
+    master_gain_step: f32,
 }
 
 /// A connected engine and callback, with an empty mixer of `nr_outputs` channels.
@@ -110,6 +120,9 @@ pub fn new(nr_outputs: usize) -> (Engine, Callback) {
         fade_out_left: 0,
         region: None,
         looping: false,
+        master_gain: 1.0,
+        master_gain_target: 1.0,
+        master_gain_step: 0.0,
     };
     (engine, callback)
 }
@@ -130,6 +143,15 @@ impl Engine {
     /// Playhead as last published by the audio side.
     pub fn position(&self) -> Ix {
         self.shared.position.load(Ordering::Relaxed)
+    }
+
+    /// Highest absolute output sample since the last [`Self::reset_peak`]; above 1 it clipped.
+    pub fn peak(&self) -> f32 {
+        f32::from_bits(self.shared.peak.load(Ordering::Relaxed))
+    }
+
+    pub fn reset_peak(&self) {
+        self.shared.peak.store(0f32.to_bits(), Ordering::Relaxed);
     }
 
     /// Whether the audio side is playing, as last published. Commands still in the queue are
@@ -194,6 +216,7 @@ impl Callback {
             }
             let part = &mut rest[..nr_part * nr_outputs];
             self.mixer.render(self.position, part);
+            self.apply_master_gain(part, nr_outputs);
             match self.apply_fade(part, nr_outputs) {
                 Some(nr_used) => {
                     // The fade-out ended: stop or jump. Frames after it are rendered again.
@@ -207,8 +230,41 @@ impl Callback {
                 }
             }
         }
+        let peak = out
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        if peak > 0.0 {
+            self.shared
+                .peak
+                .fetch_max(peak.to_bits(), Ordering::Relaxed);
+        }
         self.shared.position.store(self.position, Ordering::Relaxed);
         self.shared.playing.store(self.playing, Ordering::Relaxed);
+    }
+
+    /// Multiply by the master gain, ramping it towards its target frame by frame.
+    fn apply_master_gain(&mut self, out: &mut [f32], nr_outputs: usize) {
+        if self.master_gain == self.master_gain_target {
+            if self.master_gain != 1.0 {
+                out.iter_mut()
+                    .for_each(|sample| *sample *= self.master_gain);
+            }
+            return;
+        }
+        for frame in out.chunks_mut(nr_outputs) {
+            if self.master_gain != self.master_gain_target {
+                self.master_gain += self.master_gain_step;
+                let passed = (self.master_gain_step > 0.0
+                    && self.master_gain > self.master_gain_target)
+                    || (self.master_gain_step < 0.0 && self.master_gain < self.master_gain_target);
+                if passed {
+                    self.master_gain = self.master_gain_target;
+                }
+            }
+            frame
+                .iter_mut()
+                .for_each(|sample| *sample *= self.master_gain);
+        }
     }
 
     /// The region that stops or loops playback: the set region, or everything when looping.
@@ -323,6 +379,14 @@ impl Callback {
                 let _ = self.garbage.push(old);
             }
             Command::SetFadeFrames(frames) => self.fade_frames = frames,
+            Command::SetMasterGain(gain) => {
+                self.master_gain_target = gain;
+                if self.playing {
+                    self.master_gain_step = (gain - self.master_gain) / GAIN_RAMP_FRAMES as f32;
+                } else {
+                    self.master_gain = gain;
+                }
+            }
             Command::SetRegion { region, looping } => {
                 self.region = region.filter(|r| r.end > r.start);
                 self.looping = looping;
