@@ -110,6 +110,13 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     {
         model.actions.push(Action::ResetPeak);
     }
+
+    if let Some(problem) = model.playback.problem() {
+        ui.separator();
+        let text = egui::RichText::new(format!("⚠ {problem}")).color(ui.visuals().warn_fg_color);
+        ui.add(egui::Label::new(text).truncate())
+            .on_hover_text(format!("{problem}\nPlay again to retry."));
+    }
 }
 
 /// `m:ss.mmm`, with a minus sign before the timeline start.

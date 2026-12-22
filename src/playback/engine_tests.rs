@@ -344,3 +344,32 @@ fn the_peak_is_held_until_reset() {
     block(&mut callback, 1);
     assert_eq!(engine.peak(), 2.0);
 }
+
+#[test]
+fn a_region_set_behind_the_playhead_stops_or_loops_without_a_glitch() {
+    for looping in [false, true] {
+        let data: Vec<f32> = (0..32).map(|_| 1.0).collect();
+        let (mut engine, mut callback) = new(1);
+        engine.send(Command::SetFadeFrames(4)).unwrap();
+        engine.send(Command::SetMixer(mono_mixer(&data))).unwrap();
+        engine.send(Command::Play).unwrap();
+        block(&mut callback, 20);
+        engine
+            .send(Command::SetRegion {
+                region: Some(Region { start: 2, end: 8 }),
+                looping,
+            })
+            .unwrap();
+        let out = block(&mut callback, 8);
+        assert!(
+            out.iter().all(|s| s.is_finite()),
+            "looping {looping}: {out:?}"
+        );
+        if looping {
+            assert!(engine.is_playing());
+            assert!((2..8).contains(&engine.position()), "{}", engine.position());
+        } else {
+            assert!(!engine.is_playing(), "stops");
+        }
+    }
+}

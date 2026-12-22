@@ -207,3 +207,31 @@ fn the_loop_region_plays_when_looping_else_the_selection() {
         "loop everything"
     );
 }
+
+#[test]
+fn a_missing_chosen_device_is_an_error_not_another_device() {
+    let rate = 48_000;
+    let silence = vec![0.0f32; rate as usize / 10];
+    let config = PlaybackConfig {
+        output: OutputConfig {
+            device: Some("alsa:no-such-device".to_owned()),
+            ..OutputConfig::default()
+        },
+        ..PlaybackConfig::default()
+    };
+    let mut playback = Playback::default();
+    let result = playback.play(
+        &config,
+        PlayRequest {
+            sample_rate: rate,
+            tracks: vec![track(&silence, None)],
+        },
+        0.0,
+        None,
+        &Transport::default(),
+    );
+    assert!(result.is_err());
+    assert!(playback.stream_description().is_none(), "nothing opened");
+    assert!(playback.problem().is_some(), "the transport says why");
+    assert!(!playback.close_if_stopped());
+}

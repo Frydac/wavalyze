@@ -10,27 +10,49 @@ use cpal::{
 
 use super::{OutputConfig, engine::Callback};
 
-/// What the stream's error callback saw, for the UI.
+/// What the stream's error callback saw. Shared with the audio callback, which goes silent at
+/// once when the stream stopped, so sound never moves to another device by itself.
 #[derive(Debug, Default)]
 pub struct StreamHealth {
     /// Buffer underruns (dropouts) since the stream opened.
     pub xruns: std::sync::atomic::AtomicU32,
-    /// The device went away (unplugged, or taken by another program).
-    pub device_lost: std::sync::atomic::AtomicBool,
+    /// Why the stream stopped, see [`StreamHealth::stopped`]; 0 while it runs.
+    stop: std::sync::atomic::AtomicU8,
 }
 
 impl StreamHealth {
+    const DEVICE_GONE: u8 = 1;
+    const DEVICE_CHANGED: u8 = 2;
+    const INVALIDATED: u8 = 3;
+
+    /// Why the stream stopped: the device went away, the system moved it to another device
+    /// (the default changed), or it must be rebuilt (which could land on another device).
+    pub fn stopped(&self) -> Option<&'static str> {
+        match self.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => None,
+            Self::DEVICE_GONE => Some("Output device gone"),
+            Self::DEVICE_CHANGED => Some("Output device changed"),
+            _ => Some("Output stream invalidated"),
+        }
+    }
+
     fn on_error(&self, err: &cpal::Error) {
         use std::sync::atomic::Ordering::Relaxed;
+        let stop = |reason: u8| {
+            // Keep the first reason.
+            let _ = self.stop.compare_exchange(0, reason, Relaxed, Relaxed);
+            tracing::warn!("Audio output stopped: {err}");
+        };
         match err.kind() {
             // Counted, not logged: small buffers can drop out on every callback.
             cpal::ErrorKind::Xrun => {
                 self.xruns.fetch_add(1, Relaxed);
             }
-            cpal::ErrorKind::DeviceNotAvailable => {
-                self.device_lost.store(true, Relaxed);
-                tracing::warn!("Audio output device went away: {err}");
+            cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::HostUnavailable => {
+                stop(Self::DEVICE_GONE);
             }
+            cpal::ErrorKind::DeviceChanged => stop(Self::DEVICE_CHANGED),
+            cpal::ErrorKind::StreamInvalidated => stop(Self::INVALIDATED),
             _ => tracing::warn!("Audio output stream error: {err}"),
         }
     }
@@ -263,6 +285,7 @@ pub struct OutputStream {
     pub output: OutputConfig,
     pub health: std::sync::Arc<StreamHealth>,
     pub description: String,
+    pub device_name: String,
 }
 
 impl std::fmt::Debug for OutputStream {
@@ -282,6 +305,8 @@ impl OutputStream {
         make_callback: impl FnOnce(usize) -> Callback,
     ) -> Result<Self> {
         let host = find_host(output.host.as_deref())?;
+        // A chosen device that is missing is an error: never fall back to another device, which
+        // may be much louder.
         let device = find_device(&host, output.device.as_deref())?;
         let device_name = device
             .description()
@@ -316,12 +341,21 @@ impl OutputStream {
         let health = std::sync::Arc::new(StreamHealth::default());
         let h = health.clone();
         let on_error = move |err: cpal::Error| h.on_error(&err);
+        let hs = health.clone();
         let stream = match sample_format {
-            SampleFormat::F32 => build_engine_stream_f32(&device, config, callback, on_error)?,
-            SampleFormat::I16 => build_engine_stream::<i16>(&device, config, callback, on_error)?,
-            SampleFormat::I32 => build_engine_stream::<i32>(&device, config, callback, on_error)?,
-            SampleFormat::U16 => build_engine_stream::<u16>(&device, config, callback, on_error)?,
-            SampleFormat::F64 => build_engine_stream::<f64>(&device, config, callback, on_error)?,
+            SampleFormat::F32 => build_engine_stream_f32(&device, config, callback, hs, on_error)?,
+            SampleFormat::I16 => {
+                build_engine_stream::<i16>(&device, config, callback, hs, on_error)?
+            }
+            SampleFormat::I32 => {
+                build_engine_stream::<i32>(&device, config, callback, hs, on_error)?
+            }
+            SampleFormat::U16 => {
+                build_engine_stream::<u16>(&device, config, callback, hs, on_error)?
+            }
+            SampleFormat::F64 => {
+                build_engine_stream::<f64>(&device, config, callback, hs, on_error)?
+            }
             other => anyhow::bail!("unsupported output sample format {other}"),
         };
         stream.play().context("starting the output stream")?;
@@ -333,6 +367,7 @@ impl OutputStream {
             output: output.clone(),
             health,
             description,
+            device_name,
         })
     }
 }
@@ -389,12 +424,19 @@ fn build_engine_stream_f32(
     device: &cpal::Device,
     config: StreamConfig,
     mut callback: Callback,
+    health: std::sync::Arc<StreamHealth>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream> {
     let stream = device
         .build_output_stream(
             config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| callback.process(data),
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                if health.stopped().is_some() {
+                    data.fill(0.0);
+                } else {
+                    callback.process(data);
+                }
+            },
             on_error,
             None,
         )
@@ -406,6 +448,7 @@ fn build_engine_stream<T>(
     device: &cpal::Device,
     config: StreamConfig,
     mut callback: Callback,
+    health: std::sync::Arc<StreamHealth>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream>
 where
@@ -418,6 +461,10 @@ where
         .build_output_stream(
             config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                if health.stopped().is_some() {
+                    data.fill(T::EQUILIBRIUM);
+                    return;
+                }
                 scratch.resize(data.len(), 0.0);
                 callback.process(&mut scratch);
                 for (out, value) in data.iter_mut().zip(&scratch) {

@@ -38,6 +38,8 @@ pub struct PlaybackConfig {
     /// Pause moves the play cursor to where playback stopped, so play resumes there. Off (the
     /// default): the cursor stays where play started, so play/pause/play repeats the same part.
     pub pause_moves_cursor: bool,
+    /// With loop off, playback started inside the selection stops at its end. Off: it plays on.
+    pub stop_at_selection_end: bool,
     /// Which device to play on, and how.
     pub output: OutputConfig,
 }
@@ -83,6 +85,7 @@ impl Default for PlaybackConfig {
             mono: MonoTarget::default(),
             follow_playhead: true,
             pause_moves_cursor: false,
+            stop_at_selection_end: true,
             output: OutputConfig::default(),
         }
     }
@@ -246,6 +249,9 @@ pub struct Playback {
     active: Option<Active>,
     /// Gain on all outputs in dB. Not saved. Set with [`Self::set_master_gain_db`].
     master_gain_db: f32,
+    /// What went wrong with the output, for the UI: a failed play, or a stream that stopped
+    /// (device gone or changed). Cleared by the next successful play.
+    problem: Option<String>,
 }
 
 /// An open stream and the engine driving it.
@@ -256,10 +262,31 @@ struct Active {
     engine: engine::Engine,
     /// Sample rate the stream was opened for (the device may differ, see `exact_rate`).
     wanted_rate: u32,
-    /// What the engine was given, in frames, so the loop can be switched while playing: the
-    /// selection the play started in (stops playback with loop off) and the loop region.
+    /// What the engine's region is made of (regions in frames), kept so the loop and the
+    /// selection setting can change while playing: the selection the play started in, the loop
+    /// region, the loop flag and the "stop at selection end" setting.
     selection: Option<engine::Region>,
     loop_region: Option<engine::Region>,
+    looping: bool,
+    stop_at_selection_end: bool,
+    /// For logging why playback stopped: whether the engine played last frame, and whether a
+    /// stop is expected (the user paused).
+    was_playing: bool,
+    stop_expected: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Active {
+    /// Send the region that plays: the loop region when looping, else the selection (when
+    /// playback stops at its end).
+    fn send_region(&mut self) -> Result<()> {
+        let selection = self.selection.filter(|_| self.stop_at_selection_end);
+        let region = playing_region(self.looping, selection, self.loop_region);
+        self.engine.send(engine::Command::SetRegion {
+            region,
+            looping: self.looping,
+        })
+    }
 }
 
 impl Playback {
@@ -315,13 +342,26 @@ impl Playback {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active.loop_region = loop_region.map(|r| to_region(r, active.stream.sample_rate));
-            active.engine.send(engine::Command::SetRegion {
-                region: playing_region(looping, active.selection, active.loop_region),
-                looping,
-            })?;
+            active.looping = looping;
+            active.send_region()?;
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (looping, loop_region);
+        Ok(())
+    }
+
+    /// Apply the "stop at selection end" setting to the running playback, when it changed.
+    /// Call once per frame.
+    pub fn set_stop_at_selection_end(&mut self, on: bool) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active
+            && active.stop_at_selection_end != on
+        {
+            active.stop_at_selection_end = on;
+            active.send_region()?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = on;
         Ok(())
     }
 
@@ -366,6 +406,28 @@ impl Playback {
             let _ = output;
             false
         }
+    }
+
+    /// When the open stream stopped by itself (device gone or changed; the audio callback is
+    /// already silent), close it and say why. Never reopens: the user presses play again.
+    /// Returns whether it stopped. Call once per frame.
+    pub fn close_if_stopped(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &self.active
+            && let Some(reason) = active.stream.health.stopped()
+        {
+            let problem = format!("{reason} ({}); playback stopped", active.stream.device_name);
+            tracing::warn!("{problem}; press play to start again");
+            self.problem = Some(problem);
+            self.active = None;
+            return true;
+        }
+        false
+    }
+
+    /// What went wrong with the output, if anything; see the `problem` field.
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
     }
 
     /// Close the output stream; the next play opens it again.
@@ -418,15 +480,58 @@ impl Playback {
     pub fn pause(&mut self) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
+            active.stop_expected = true;
+            tracing::info!(
+                "Playback paused by the user at {:.3} s",
+                active.engine.position() as f64 / f64::from(active.stream.sample_rate)
+            );
             active.engine.send(engine::Command::Pause)?;
         }
         Ok(())
+    }
+
+    /// Log when the engine stopped by itself (end of the selection or of the content), so every
+    /// stop is traceable. Call once per frame.
+    pub fn log_stops(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active {
+            let playing = active.engine.is_playing();
+            if active.was_playing && !playing && !active.stop_expected {
+                let at = active.engine.position() as f64 / f64::from(active.stream.sample_rate);
+                let what = if !active.looping
+                    && active.stop_at_selection_end
+                    && active.selection.is_some()
+                {
+                    "end of the selection"
+                } else {
+                    "end of the content"
+                };
+                tracing::info!("Playback stopped at {at:.3} s: {what}");
+            }
+            active.was_playing = playing;
+        }
     }
 
     /// Play the request from exactly `start_seconds` on the timeline (all times in seconds; the
     /// model chooses it with [`start_position`]). With loop off and a `selection`, playback stops
     /// at the selection end; with `looping` it repeats `loop_region`, or everything without one.
     pub fn play(
+        &mut self,
+        config: &PlaybackConfig,
+        request: PlayRequest,
+        start_seconds: f64,
+        selection: Option<Range<f64>>,
+        transport: &Transport,
+    ) -> Result<()> {
+        let result = self.play_inner(config, request, start_seconds, selection, transport);
+        self.problem = match &result {
+            Err(e) => Some(format!("{e:#}")),
+            Ok(()) => None,
+        };
+        result
+    }
+
+    fn play_inner(
         &mut self,
         config: &PlaybackConfig,
         request: PlayRequest,
@@ -461,6 +566,10 @@ impl Playback {
                     wanted_rate,
                     selection: None,
                     loop_region: None,
+                    looping,
+                    stop_at_selection_end: config.stop_at_selection_end,
+                    was_playing: false,
+                    stop_expected: false,
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -482,15 +591,19 @@ impl Playback {
             let rate = active.stream.sample_rate;
             active.selection = selection.map(|r| to_region(r, rate));
             active.loop_region = transport.loop_region.clone().map(|r| to_region(r, rate));
-            let region = playing_region(looping, active.selection, active.loop_region);
+            active.looping = looping;
+            active.stop_at_selection_end = config.stop_at_selection_end;
+            active.stop_expected = false;
+            tracing::info!(
+                "Playback started at {start_seconds:.3} s on {}",
+                active.stream.description
+            );
             // The model chose the start (see `start_position`); play exactly there.
             let start = seconds_to_frame(start_seconds, rate);
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            active
-                .engine
-                .send(engine::Command::SetRegion { region, looping })?;
+            active.send_region()?;
             active.engine.send(engine::Command::Seek(start))?;
             active.engine.send(engine::Command::Play)?;
             Ok(())

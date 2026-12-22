@@ -43,6 +43,8 @@ impl Model {
         } else {
             start_position(wanted, None, end)
         };
+        // The selection the play starts in; whether playback stops at its end is the setting,
+        // applied live (see `sync_output`).
         let selection = self.selection_seconds().filter(|s| s.contains(&start));
         self.playback.play(
             &self.user_config.playback,
@@ -54,12 +56,22 @@ impl Model {
         Ok(Some(start))
     }
 
-    /// Call once per frame: when the output settings changed, close the stream; if it was
-    /// playing, play on from the same position on the new output.
+    /// Call once per frame. A stream that stopped by itself (device gone or changed) is closed
+    /// and the transport shows why; the play cursor stays and nothing restarts on its own. When
+    /// the user changed the output settings, close the stream; if it was playing, play on from
+    /// the same position on the new output.
     pub fn sync_output(&mut self) {
-        if !self
+        self.playback.log_stops();
+        if let Err(e) = self
             .playback
-            .output_differs(&self.user_config.playback.output)
+            .set_stop_at_selection_end(self.user_config.playback.stop_at_selection_end)
+        {
+            tracing::warn!("Playback: {e:#}");
+        }
+        if self.playback.close_if_stopped()
+            || !self
+                .playback
+                .output_differs(&self.user_config.playback.output)
         {
             return;
         }
@@ -68,6 +80,14 @@ impl Model {
             .is_playing()
             .then(|| self.playback.position_seconds())
             .flatten();
+        tracing::info!(
+            "Output settings changed: closing the stream{}",
+            if resume_at.is_some() {
+                " and playing on with the new settings"
+            } else {
+                ""
+            }
+        );
         self.playback.close();
         if let Some(position) = resume_at {
             // Resuming is not a new start: the marker stays.

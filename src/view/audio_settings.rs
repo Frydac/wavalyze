@@ -257,6 +257,9 @@ fn device_settings(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<Devi
             ui.weak("Not open; opens on play");
         }
     };
+    if let Some(problem) = model.playback.problem() {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {problem}"));
+    }
     if refresh {
         *cache = Some(DeviceCache::load(output.host.as_deref()));
     }

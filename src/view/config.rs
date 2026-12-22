@@ -243,6 +243,14 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                          started, so play/pause/play repeats the same part.",
                 );
             ui.end_row();
+
+            ui.label("Selection");
+            ui.checkbox(&mut playback.stop_at_selection_end, "Stop at its end")
+                .on_hover_text(
+                    "With loop off, playback started inside the selection stops at its end. \
+                     Off: it plays on to the end of the file.",
+                );
+            ui.end_row();
         });
     });
 }
