@@ -1,7 +1,5 @@
 //! Native audio output through `cpal`.
 
-use std::f32::consts::TAU;
-
 use anyhow::{Context, Result};
 use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig,
@@ -77,82 +75,21 @@ pub fn buffer_frames(sample_rate: u32) -> u32 {
     }
 }
 
-const TEST_TONE_HZ: f32 = 440.0;
-/// -20 dBFS: audible without being loud.
-const TEST_TONE_GAIN: f32 = 0.1;
-
-/// A running sine on the default output device. Stops when dropped.
-pub struct TestTone {
-    _stream: Stream,
-    description: String,
+/// What an output stream plays: fills interleaved f32 blocks on the audio thread.
+pub trait Render: Send + 'static {
+    fn process(&mut self, out: &mut [f32]);
 }
 
-impl std::fmt::Debug for TestTone {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TestTone")
-            .field("description", &self.description)
-            .finish_non_exhaustive()
+impl Render for Callback {
+    fn process(&mut self, out: &mut [f32]) {
+        Callback::process(self, out);
     }
 }
 
-impl TestTone {
-    pub fn start() -> Result<Self> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .context("no default audio output device")?;
-        let supported = device
-            .default_output_config()
-            .context("querying the default output config")?;
-        let sample_format = supported.sample_format();
-        let config = stream_config(&supported, None);
-        let description = format!(
-            "{:?}, {} ch, {} Hz, {sample_format}, buffer {:?}",
-            host.id(),
-            config.channels,
-            config.sample_rate,
-            config.buffer_size,
-        );
-        tracing::info!("Test tone on default output device: {description}");
-
-        let stream = match sample_format {
-            SampleFormat::I16 => build_sine::<i16>(&device, config)?,
-            SampleFormat::I32 => build_sine::<i32>(&device, config)?,
-            SampleFormat::U16 => build_sine::<u16>(&device, config)?,
-            SampleFormat::F32 => build_sine::<f32>(&device, config)?,
-            SampleFormat::F64 => build_sine::<f64>(&device, config)?,
-            other => anyhow::bail!("unsupported output sample format {other}"),
-        };
-        stream.play().context("starting the output stream")?;
-        Ok(Self {
-            _stream: stream,
-            description,
-        })
+impl Render for super::test_signal::Render {
+    fn process(&mut self, out: &mut [f32]) {
+        super::test_signal::Render::process(self, out);
     }
-}
-
-fn build_sine<T>(device: &cpal::Device, config: StreamConfig) -> Result<Stream>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let channels = usize::from(config.channels);
-    let phase_step = TEST_TONE_HZ / config.sample_rate as f32;
-    let mut phase = 0.0_f32;
-    let stream = device
-        .build_output_stream(
-            config,
-            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                for frame in data.chunks_mut(channels) {
-                    let value = T::from_sample(TEST_TONE_GAIN * (phase * TAU).sin());
-                    frame.fill(value);
-                    phase = (phase + phase_step).fract();
-                }
-            },
-            |err| tracing::warn!("Audio output stream error: {err}"),
-            None,
-        )
-        .context("building the output stream")?;
-    Ok(stream)
 }
 
 /// Sample rates offered in the settings, when the device supports them.
@@ -273,7 +210,7 @@ pub fn list_devices(host: Option<&str>) -> Result<DeviceList> {
     })
 }
 
-/// An open output stream, driven by an engine [`Callback`].
+/// An open output stream, driven by a [`Render`] (the engine's [`Callback`] or the test signal).
 pub struct OutputStream {
     _stream: Stream,
     pub sample_rate: u32,
@@ -298,11 +235,11 @@ impl std::fmt::Debug for OutputStream {
 
 impl OutputStream {
     /// Open the configured output device, preferably at `wanted_rate` with f32 samples and the
-    /// configured (else two) channels. `make_callback` gets the stream's channel count.
-    pub fn open(
+    /// configured (else two) channels. `make_render` gets the stream's channel count.
+    pub fn open<R: Render>(
         output: &OutputConfig,
         wanted_rate: u32,
-        make_callback: impl FnOnce(usize) -> Callback,
+        make_render: impl FnOnce(usize) -> R,
     ) -> Result<Self> {
         let host = find_host(output.host.as_deref())?;
         // A chosen device that is missing is an error: never fall back to another device, which
@@ -329,15 +266,15 @@ impl OutputStream {
             host.id().name(),
         );
         if exact_rate {
-            tracing::info!("Playback on {description}");
+            tracing::info!("Output stream on {description}");
         } else {
             tracing::info!(
-                "Playback on {description}; the device does not support {wanted_rate} Hz, so all \
-                 tracks are resampled to {sample_rate} Hz"
+                "Output stream on {description}; the device does not support {wanted_rate} Hz, so \
+                 all tracks are resampled to {sample_rate} Hz"
             );
         }
 
-        let callback = make_callback(nr_outputs);
+        let callback = make_render(nr_outputs);
         let health = std::sync::Arc::new(StreamHealth::default());
         let h = health.clone();
         let on_error = move |err: cpal::Error| h.on_error(&err);
@@ -423,7 +360,7 @@ fn choose_config(
 fn build_engine_stream_f32(
     device: &cpal::Device,
     config: StreamConfig,
-    mut callback: Callback,
+    mut callback: impl Render,
     health: std::sync::Arc<StreamHealth>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream> {
@@ -447,7 +384,7 @@ fn build_engine_stream_f32(
 fn build_engine_stream<T>(
     device: &cpal::Device,
     config: StreamConfig,
-    mut callback: Callback,
+    mut callback: impl Render,
     health: std::sync::Arc<StreamHealth>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream>
@@ -489,14 +426,5 @@ mod tests {
         assert_eq!(buffer_frames(192_000), 4096);
         assert_eq!(buffer_frames(44_100), 2048);
         assert_eq!(buffer_frames(88_200), 4096);
-    }
-
-    /// Needs a real output device; run with `cargo test test_tone_starts -- --ignored`.
-    #[test]
-    #[ignore = "needs an audio output device"]
-    fn test_tone_starts_on_default_device() {
-        let tone = TestTone::start().expect("test tone starts");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        drop(tone);
     }
 }

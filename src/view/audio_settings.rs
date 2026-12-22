@@ -67,6 +67,7 @@ const OUTPUTS_HELP: &str = "Which speaker each output of the device feeds.
 
 • Used to downmix: stereo plays on the outputs labelled L and R, mono on C when chosen
 • Saved per device, so each device keeps its own labels
+• ⏵ plays a test noise on one output, to hear which speaker it feeds
 • Your system may still remap outputs (e.g. one channel to both headphone sides)";
 
 fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
@@ -74,6 +75,8 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
 
     use crate::{audio::channel::Id, playback::output_labels::stereo_routing};
 
+    let test_output = model.playback.test_output();
+    let mut new_test_output = test_output;
     let output = &mut model.user_config.playback.output;
     let nr_outputs = model
         .playback
@@ -102,8 +105,21 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
         Some(id) => format!("{} ({})", id.short_name(), id.long_name()),
         None => "—".to_owned(),
     };
-    super::config::grid("output_labels_grid", 2).show(ui, |ui| {
+    super::config::grid("output_labels_grid", 3).show(ui, |ui| {
         for (index, &role) in roles.iter().enumerate() {
+            let testing = test_output == Some(index);
+            if ui
+                .selectable_label(testing, if testing { "⏹" } else { "⏵" })
+                .on_hover_text(format!(
+                    "{} pink noise on this output only ({} dBFS, plus the master gain). Stops \
+                     playback.",
+                    if testing { "Stop the" } else { "Play" },
+                    crate::playback::test_signal::LEVEL_DB
+                ))
+                .clicked()
+            {
+                new_test_output = (!testing).then_some(index);
+            }
             ui.label(format!("Output {}", index + 1));
             let mut chosen = role;
             combo(&format!("output_label_{index}"), role_label(role)).show_ui(ui, |ui| {
@@ -119,6 +135,11 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
             ui.end_row();
         }
     });
+    if new_test_output != test_output {
+        model
+            .actions
+            .push(crate::model::action::Action::SetTestOutput(new_test_output));
+    }
     if stereo_routing(&roles).1 {
         ui.colored_label(
             ui.visuals().warn_fg_color,

@@ -526,15 +526,6 @@ impl View {
                         {
                             ui.close_menu();
                         }
-                        let mut test_tone = self.model.playback.is_test_tone_playing();
-                        if ui
-                            .checkbox(&mut test_tone, "Test tone (440 Hz, -20 dBFS)")
-                            .on_hover_text("Play a sine on the default audio output device")
-                            .clicked()
-                        {
-                            self.model.actions.push(Action::SetTestTone(test_tone));
-                            ui.close_menu();
-                        }
                     });
                 });
                 ui.add_space(16.0);

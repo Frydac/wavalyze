@@ -218,8 +218,8 @@ pub enum Action {
     SetBlockSize(u64),
 
     // Playback
-    /// Start or stop the debug test tone on the default output device.
-    SetTestTone(bool),
+    /// Play the test signal on one output (0-based) of the configured device, or stop it.
+    SetTestOutput(Option<usize>),
     /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
     /// Set the play cursor (timeline seconds), where the next play starts.
@@ -440,15 +440,18 @@ impl Action {
             Action::SetBlockSize(block_size) => {
                 model.set_block_size(block_size);
             }
-            Action::SetTestTone(on) => {
+            Action::SetTestOutput(output) => {
                 // Log instead of returning the error: a missing audio device must not drop the
                 // other queued actions.
-                if let Err(e) = model.playback.set_test_tone(on) {
-                    tracing::warn!("Test tone: {e:#}");
+                if let Err(e) = model
+                    .playback
+                    .set_test_output(output, &model.user_config.playback.output)
+                {
+                    tracing::warn!("Test signal: {e:#}");
                 }
             }
             Action::TogglePlayback => {
-                // Logged, not returned, for the same reason as the test tone.
+                // Logged, not returned, for the same reason as the test signal.
                 if let Err(e) = model.toggle_playback() {
                     tracing::warn!("Playback: {e:#}");
                 }

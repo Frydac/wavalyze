@@ -213,6 +213,53 @@ fn plays_on_the_device_and_moves_the_playhead() {
     );
 }
 
+/// Needs a real output device; run with `cargo test test_signal_on_the_device -- --ignored`.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "needs an audio output device"]
+fn test_signal_on_the_device_moves_between_outputs_and_stops_for_playback() {
+    let config = PlaybackConfig::default();
+    let mut playback = Playback::default();
+    playback
+        .set_test_output(Some(0), &config.output)
+        .expect("test signal starts");
+    assert_eq!(playback.test_output(), Some(0));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    playback.set_test_output(Some(1), &config.output).unwrap();
+    assert_eq!(playback.test_output(), Some(1));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(playback.set_test_output(Some(99), &config.output).is_err());
+    assert!(playback.problem().is_some());
+    let sine = vec![0.0; 4800];
+    playback
+        .play(
+            &config,
+            PlayRequest {
+                sample_rate: 48_000,
+                tracks: vec![track(&sine, None)],
+            },
+            0.0,
+            None,
+            &Transport::default(),
+        )
+        .expect("playback starts");
+    assert_eq!(
+        playback.test_output(),
+        None,
+        "playback stops the test signal"
+    );
+}
+
+#[test]
+fn only_label_changes_keep_the_test_signal_stream() {
+    let a = OutputConfig::default();
+    let mut b = a.clone();
+    b.labels.set(&b.device_key(), 2, 0, Some(Id::Right));
+    assert!(a.same_stream(&b));
+    b.channels = Some(6);
+    assert!(!a.same_stream(&b));
+}
+
 #[test]
 fn output_config_round_trips_in_toml_and_old_configs_load() {
     let config = PlaybackConfig {

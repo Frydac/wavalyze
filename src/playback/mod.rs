@@ -15,6 +15,7 @@ pub mod mixer;
 pub mod output;
 pub mod output_labels;
 mod resample;
+pub mod test_signal;
 
 use std::{ops::Range, sync::Arc};
 
@@ -71,6 +72,17 @@ impl OutputConfig {
             self.host.as_deref().unwrap_or("default host"),
             self.device.as_deref().unwrap_or("default device")
         )
+    }
+
+    /// Whether `other` opens the same stream: everything but the labels.
+    pub fn same_stream(&self, other: &Self) -> bool {
+        Self {
+            labels: Default::default(),
+            ..self.clone()
+        } == Self {
+            labels: Default::default(),
+            ..other.clone()
+        }
     }
 
     /// Roles of the chosen device's `nr_outputs` outputs, and whether the user set them.
@@ -276,8 +288,9 @@ pub struct Transport {
 /// Owns the audio output streams. Dropping a stream stops it.
 #[derive(Debug, Default)]
 pub struct Playback {
+    /// The test signal, when one plays; never at the same time as playback.
     #[cfg(not(target_arch = "wasm32"))]
-    test_tone: Option<output::TestTone>,
+    test_signal: Option<TestSignal>,
     #[cfg(not(target_arch = "wasm32"))]
     active: Option<Active>,
     /// Gain on all outputs in dB. Not saved. Set with [`Self::set_master_gain_db`].
@@ -285,6 +298,14 @@ pub struct Playback {
     /// What went wrong with the output, for the UI: a failed play, or a stream that stopped
     /// (device gone or changed). Cleared by the next successful play.
     problem: Option<String>,
+}
+
+/// Pink noise on one output of the configured device, see [`Playback::set_test_output`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct TestSignal {
+    stream: output::OutputStream,
+    controls: Arc<test_signal::Controls>,
 }
 
 /// An open stream and the engine driving it.
@@ -326,27 +347,83 @@ impl Playback {
     pub const MIN_GAIN_DB: f32 = -60.0;
     pub const MAX_GAIN_DB: f32 = 12.0;
 
-    pub fn is_test_tone_playing(&self) -> bool {
+    /// The output (0-based) the test signal plays on, if it plays.
+    pub fn test_output(&self) -> Option<usize> {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.test_tone.is_some();
+        return self.test_signal.as_ref().map(|t| t.controls.output());
         #[cfg(target_arch = "wasm32")]
-        return false;
+        return None;
     }
 
-    /// Start or stop a quiet 440 Hz sine on the default output device.
-    pub fn set_test_tone(&mut self, on: bool) -> Result<()> {
+    /// Play the test signal (pink noise at [`test_signal::LEVEL_DB`] times the master gain) on
+    /// one output of the configured device, or stop it with `None`. Stops playback first: some
+    /// devices allow only one stream.
+    pub fn set_test_output(&mut self, output: Option<usize>, config: &OutputConfig) -> Result<()> {
+        let result = self.set_test_output_inner(output, config);
+        self.problem = result.as_ref().err().map(|e| format!("{e:#}"));
+        result
+    }
+
+    fn set_test_output_inner(
+        &mut self,
+        output: Option<usize>,
+        config: &OutputConfig,
+    ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.test_tone = if on {
-                Some(output::TestTone::start()?)
-            } else {
-                None
+            let Some(output) = output else {
+                if self.test_signal.take().is_some() {
+                    tracing::info!("Test signal stopped by the user");
+                }
+                return Ok(());
             };
+            if let Some(active) = self.active.take()
+                && active.engine.is_playing()
+            {
+                tracing::info!("Playback stopped: test signal started");
+            }
+            if let Some(test) = &self.test_signal
+                && !test.stream.output.same_stream(config)
+            {
+                self.test_signal = None;
+            }
+            let gain = db_to_gain(self.master_gain_db);
+            let test = match self.test_signal.take() {
+                Some(test) => test,
+                None => {
+                    let controls = test_signal::Controls::new(output, gain);
+                    let c = controls.clone();
+                    let stream = output::OutputStream::open(
+                        config,
+                        config.sample_rate.for_file(48_000),
+                        move |nr_outputs| test_signal::Render::new(nr_outputs, c),
+                    )?;
+                    TestSignal { stream, controls }
+                }
+            };
+            let nr_outputs = test.stream.nr_outputs;
+            anyhow::ensure!(
+                output < nr_outputs,
+                "Output {} is not open: the stream has {nr_outputs}",
+                output + 1
+            );
+            test.controls.set_output(output);
+            tracing::info!(
+                "Test signal (pink noise, {} dBFS) on output {} of {}",
+                test_signal::LEVEL_DB,
+                output + 1,
+                test.stream.description
+            );
+            self.test_signal = Some(test);
             Ok(())
         }
         #[cfg(target_arch = "wasm32")]
         {
-            anyhow::ensure!(!on, "playback is not supported in the web build yet");
+            let _ = config;
+            anyhow::ensure!(
+                output.is_none(),
+                "playback is not supported in the web build yet"
+            );
             Ok(())
         }
     }
@@ -419,10 +496,14 @@ impl Playback {
         return None;
     }
 
-    /// Output channels of the open stream.
+    /// Output channels of the open stream (playback or test signal).
     pub fn stream_nr_outputs(&self) -> Option<usize> {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().map(|a| a.stream.nr_outputs);
+        return self
+            .active
+            .as_ref()
+            .map(|a| a.stream.nr_outputs)
+            .or_else(|| self.test_signal.as_ref().map(|t| t.stream.nr_outputs));
         #[cfg(target_arch = "wasm32")]
         return None;
     }
@@ -435,13 +516,18 @@ impl Playback {
         return None;
     }
 
-    /// Whether a stream is open with other output settings than `output`.
+    /// Whether a stream is open with other output settings than `output`. Labels only matter
+    /// for playback (they route it), not for the test signal.
     pub fn output_differs(&self, output: &OutputConfig) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self
             .active
             .as_ref()
-            .is_some_and(|a| a.stream.output != *output);
+            .is_some_and(|a| a.stream.output != *output)
+            || self
+                .test_signal
+                .as_ref()
+                .is_some_and(|t| !t.stream.output.same_stream(output));
         #[cfg(target_arch = "wasm32")]
         {
             let _ = output;
@@ -463,6 +549,19 @@ impl Playback {
             self.active = None;
             return true;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(test) = &self.test_signal
+            && let Some(reason) = test.stream.health.stopped()
+        {
+            let problem = format!(
+                "{reason} ({}); test signal stopped",
+                test.stream.device_name
+            );
+            tracing::warn!("{problem}");
+            self.problem = Some(problem);
+            self.test_signal = None;
+            return true;
+        }
         false
     }
 
@@ -471,11 +570,14 @@ impl Playback {
         self.problem.as_deref()
     }
 
-    /// Close the output stream; the next play opens it again.
+    /// Close the output streams (playback and test signal); the next play opens it again.
     pub fn close(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.active = None;
+            if self.test_signal.take().is_some() {
+                tracing::info!("Test signal stopped: output closed");
+            }
         }
     }
 
@@ -486,6 +588,11 @@ impl Playback {
     /// Set the gain on all outputs; applies right away while playing (ramped).
     pub fn set_master_gain_db(&mut self, db: f32) -> Result<()> {
         self.master_gain_db = db.clamp(Self::MIN_GAIN_DB, Self::MAX_GAIN_DB);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(test) = &self.test_signal {
+            test.controls
+                .set_master_gain(db_to_gain(self.master_gain_db));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active
@@ -582,6 +689,9 @@ impl Playback {
     ) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if self.test_signal.take().is_some() {
+                tracing::info!("Test signal stopped: playback started");
+            }
             let looping = transport.looping;
             let wanted_rate = config.output.sample_rate.for_file(request.sample_rate);
             if self
