@@ -103,9 +103,10 @@ impl ChannelInterpretation {
         self.resolve_named(channel_mask, total_nr_channels, None)
     }
 
-    /// Like [`Self::resolve`]. With `Automatic`, a one-channel file without a WAVEX layout takes
-    /// its role from the file name when [`role_from_file_name`] finds one, and is Mono otherwise
-    /// (when it has no mask at all, or a zero mask).
+    /// Like [`Self::resolve`]. With `Automatic`, a one-channel file takes its role from the file
+    /// name when [`role_from_file_name`] finds one, even over a WAVEX mask: split mono files often
+    /// carry a tool's default mask (e.g. front centre on every file), while a role suffix is
+    /// deliberate. Without a name role and without a mask (or a zero mask) it is Mono.
     pub fn resolve_named(
         &self,
         channel_mask: Option<u32>,
@@ -117,8 +118,8 @@ impl ChannelInterpretation {
             .filter(|_| total_nr_channels == 1)
             .and_then(role_from_file_name);
         let source = match self.preset {
-            ChannelOrderPreset::Automatic if wavex_layout.is_some() => InterpretationSource::Wavex,
             ChannelOrderPreset::Automatic if name_role.is_some() => InterpretationSource::FileName,
+            ChannelOrderPreset::Automatic if wavex_layout.is_some() => InterpretationSource::Wavex,
             ChannelOrderPreset::Automatic
                 if total_nr_channels == 1 && channel_mask.is_none_or(|mask| mask == 0) =>
             {

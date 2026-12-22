@@ -31,6 +31,8 @@ struct FileRow {
     interpretation: wav::channel_interpretation::ChannelInterpretation,
     channel_mask: Option<u32>,
     total_nr_channels: usize,
+    /// For roles from the file name.
+    path: Option<std::path::PathBuf>,
 }
 
 /// Distinguish visible, hidden, closed, and never-loaded channels in the file tree.
@@ -76,6 +78,7 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                 interpretation: file.channel_interpretation.clone(),
                 channel_mask: file.channel_mask,
                 total_nr_channels: file.total_nr_channels,
+                path: file.path.clone(),
             })
             .collect();
 
@@ -159,7 +162,7 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                     });
 
                     let mut interpretation = row.interpretation.clone();
-                    let mut interpretation_changed = super::channel_interpretation::order_controls(ui, &mut interpretation, row.channel_mask, row.total_nr_channels);
+                    let mut interpretation_changed = super::channel_interpretation::order_controls(ui, &mut interpretation, row.channel_mask, row.total_nr_channels, row.path.as_deref());
 
                     egui::CollapsingHeader::new("Metadata")
                         .id_salt("metadata")
@@ -176,7 +179,7 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                             }
                             grid.show_with(ui, |ui| {
                                 ui.label("active layout");
-                                interpretation_changed |= super::channel_interpretation::layout_selector(ui, &mut interpretation, row.channel_mask, row.total_nr_channels);
+                                interpretation_changed |= super::channel_interpretation::layout_selector(ui, &mut interpretation, row.channel_mask, row.total_nr_channels, row.path.as_deref());
                                 ui.end_row();
                             });
                         });

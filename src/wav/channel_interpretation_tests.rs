@@ -246,10 +246,15 @@ fn one_channel_file_takes_its_role_from_the_name() {
 }
 
 #[test]
-fn file_name_does_not_override_header_or_explicit_presets() {
+fn file_name_beats_a_mono_mask_but_not_multichannel_or_explicit_presets() {
     let path = std::path::Path::new("Piece-HRs.wav");
-    // A WAVEX mask with front centre wins over the name.
-    let wavex = ChannelInterpretation::default().resolve_named(Some(0x4), 1, Some(path));
+    // Split mono files often all carry front centre; the name wins.
+    let named = ChannelInterpretation::default().resolve_named(Some(0x4), 1, Some(path));
+    assert_eq!(named.source, InterpretationSource::FileName);
+    assert_eq!(named.channels[0].id, Some(Id::HeightRightSurround));
+    // Without a name role the mask still counts.
+    let plain = std::path::Path::new("Piece.wav");
+    let wavex = ChannelInterpretation::default().resolve_named(Some(0x4), 1, Some(plain));
     assert_eq!(wavex.source, InterpretationSource::Wavex);
     // Multichannel files ignore the name.
     let stereo = ChannelInterpretation::default().resolve_named(None, 2, Some(path));

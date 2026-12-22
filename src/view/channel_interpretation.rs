@@ -52,13 +52,14 @@ pub fn order_controls(
     interpretation: &mut ChannelInterpretation,
     channel_mask: Option<u32>,
     total_nr_channels: usize,
+    path: Option<&std::path::Path>,
 ) -> bool {
     let original = interpretation.clone();
     ui.horizontal(|ui| {
         ui.label("Channel order:");
         order_selector(ui, &mut interpretation.preset);
     });
-    let resolved = interpretation.resolve_and_validate(channel_mask, total_nr_channels);
+    let resolved = interpretation.resolve_and_validate_named(channel_mask, total_nr_channels, path);
     ui.small(source_label(resolved.source));
     *interpretation != original
 }
@@ -69,9 +70,10 @@ pub fn layout_selector(
     interpretation: &mut ChannelInterpretation,
     channel_mask: Option<u32>,
     total_nr_channels: usize,
+    path: Option<&std::path::Path>,
 ) -> bool {
     let original = interpretation.clone();
-    let resolved = interpretation.resolve_and_validate(channel_mask, total_nr_channels);
+    let resolved = interpretation.resolve_and_validate_named(channel_mask, total_nr_channels, path);
     if matches!(resolved.source, InterpretationSource::AuroIdOrder { .. }) {
         ui.add_enabled_ui(!resolved.candidate_layouts.is_empty(), |ui| {
             egui::ComboBox::from_id_salt("active_layout")
@@ -116,10 +118,10 @@ mod tests {
         mask: Option<u32>,
         count: usize,
     ) -> bool {
-        let mut changed = order_controls(ui, interpretation, mask, count);
+        let mut changed = order_controls(ui, interpretation, mask, count, None);
         egui::Grid::new("metadata_test").show(ui, |ui| {
             ui.label("active layout");
-            changed |= layout_selector(ui, interpretation, mask, count);
+            changed |= layout_selector(ui, interpretation, mask, count, None);
             ui.end_row();
         });
         changed
