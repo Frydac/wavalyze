@@ -26,7 +26,13 @@ fn stereo_file_without_roles_plays_left_right() {
         sample_rate: 48_000,
         tracks: vec![track(&[0.1], None), track(&[0.2], None)],
     };
-    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let mut mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(2),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     assert_eq!(render(&mut mixer, 1), vec![0.1, 0.2]);
 }
 
@@ -36,7 +42,13 @@ fn single_track_plays_on_both_sides() {
         sample_rate: 48_000,
         tracks: vec![track(&[0.5], None)],
     };
-    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let mut mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(2),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     assert_eq!(render(&mut mixer, 1), vec![0.5, 0.5]);
 }
 
@@ -49,8 +61,35 @@ fn extra_device_outputs_stay_silent() {
             track(&[0.2], Some(Id::Right)),
         ],
     };
-    let mut mixer = build_mixer(&request, 4, MonoTarget::LeftRight, 48_000).unwrap();
+    let mut mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(4),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     assert_eq!(render(&mut mixer, 1), vec![0.1, 0.2, 0.0, 0.0]);
+}
+
+#[test]
+fn the_downmix_plays_on_the_outputs_labelled_l_and_r_and_c_for_mono() {
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks: vec![
+            track(&[0.1], Some(Id::Left)),
+            track(&[0.2], Some(Id::Right)),
+            track(&[0.3], Some(Id::Mono)),
+        ],
+    };
+    let roles = [None, Some(Id::Center), Some(Id::Left), Some(Id::Right)];
+    let mut mixer = build_mixer(&request, &roles, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.0, 0.0, 0.4, 0.5]);
+    let mut mixer = build_mixer(&request, &roles, MonoTarget::CenterWhenAvailable, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.0, 0.3, 0.1, 0.2]);
+    // Without L and R labels: the first two outputs.
+    let roles = [Some(Id::Center), None, None];
+    let mut mixer = build_mixer(&request, &roles, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.4, 0.5, 0.0]);
 }
 
 #[test]
@@ -68,7 +107,13 @@ fn roles_are_resolved_per_group() {
         sample_rate: 48_000,
         tracks,
     };
-    let mut mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let mut mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(2),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     let out = render(&mut mixer, 1);
     assert!(
         (out[0] - 0.4).abs() < 1e-6 && (out[1] - 0.6).abs() < 1e-6,
@@ -103,7 +148,13 @@ fn tracks_at_other_rates_are_resampled_per_group() {
         sample_rate: 48_000,
         tracks: vec![track(&[0.0; 480], None), slow.clone(), slow],
     };
-    let mixer = build_mixer(&request, 2, MonoTarget::LeftRight, 48_000).unwrap();
+    let mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(2),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     let resampled: Vec<bool> = mixer.sources.iter().map(|s| s.resampled).collect();
     assert_eq!(resampled, vec![false, true, true]);
     // 441 frames at 44.1 kHz last 480 frames at 48 kHz.
@@ -118,7 +169,13 @@ fn track_offset_is_kept() {
         sample_rate: 48_000,
         tracks: vec![input],
     };
-    let mixer = build_mixer(&request, 1, MonoTarget::LeftRight, 48_000).unwrap();
+    let mixer = build_mixer(
+        &request,
+        &output_labels::default_roles(1),
+        MonoTarget::LeftRight,
+        48_000,
+    )
+    .unwrap();
     assert_eq!(mixer.sources[0].offset, 1);
 }
 
@@ -165,6 +222,11 @@ fn output_config_round_trips_in_toml_and_old_configs_load() {
             sample_rate: OutputRate::Fixed(48_000),
             channels: Some(6),
             buffer_frames: Some(512),
+            labels: {
+                let mut labels = output_labels::OutputLabels::default();
+                labels.set("ALSA | alsa:pipewire", 6, 4, Some(Id::Top));
+                labels
+            },
         },
         ..Default::default()
     };

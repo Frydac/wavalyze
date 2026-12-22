@@ -53,10 +53,78 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>)
                     model.user_config.playback.output.host.as_deref(),
                 ));
             }
-            return;
+        } else {
+            device_settings(ui, model, cache);
         }
-        device_settings(ui, model, cache);
     });
+    super::config::section(ui, "Outputs", |ui| output_labels(ui, model));
+}
+
+/// Speaker role per output of the chosen device. Needs no device probing: the count is the open
+/// stream's, else the channel setting.
+/// What the output labels are for.
+const OUTPUTS_HELP: &str = "Which speaker each output of the device feeds.
+
+• Used to downmix: stereo plays on the outputs labelled L and R, mono on C when chosen
+• Saved per device, so each device keeps its own labels
+• Your system may still remap outputs (e.g. one channel to both headphone sides)";
+
+fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
+    use strum::IntoEnumIterator;
+
+    use crate::{audio::channel::Id, playback::output_labels::stereo_routing};
+
+    let output = &mut model.user_config.playback.output;
+    let nr_outputs = model
+        .playback
+        .stream_nr_outputs()
+        .unwrap_or_else(|| usize::from(output.channels.unwrap_or(2)));
+    let device = output.device_key();
+    let (roles, custom) = output.output_roles(nr_outputs);
+    ui.horizontal(|ui| {
+        ui.label("ℹ").on_hover_text(OUTPUTS_HELP);
+        if custom {
+            ui.label("Your labels for this device");
+            if ui
+                .button("Reset to default")
+                .on_hover_text("Back to the usual WAV order for this channel count")
+                .clicked()
+            {
+                output.labels.reset(&device);
+            }
+        } else {
+            ui.label("Default labels (WAV order)").on_hover_text(
+                "Stereo: L R; 6 channels: 5.1; 8 channels: 7.1. Change any to set your own.",
+            );
+        }
+    });
+    let role_label = |role: Option<Id>| match role {
+        Some(id) => format!("{} ({})", id.short_name(), id.long_name()),
+        None => "—".to_owned(),
+    };
+    super::config::grid("output_labels_grid", 2).show(ui, |ui| {
+        for (index, &role) in roles.iter().enumerate() {
+            ui.label(format!("Output {}", index + 1));
+            let mut chosen = role;
+            combo(&format!("output_label_{index}"), role_label(role)).show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, None, role_label(None));
+                for id in Id::iter() {
+                    ui.selectable_value(&mut chosen, Some(id), role_label(Some(id)))
+                        .on_hover_text("A role is on one output; another output with it loses it");
+                }
+            });
+            if chosen != role {
+                output.labels.set(&device, nr_outputs, index, chosen);
+            }
+            ui.end_row();
+        }
+    });
+    if stereo_routing(&roles).1 {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "No outputs labelled L and R: stereo plays on outputs 1 and 2.",
+        );
+    }
 }
 
 fn combo(id: &str, selected: String) -> egui::ComboBox {
@@ -187,8 +255,8 @@ fn device_settings(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<Devi
             ui.end_row();
 
             ui.label("Channels").on_hover_text(
-                "Output channels to open. Playback is a stereo downmix on the first two; more \
-                 channels are silent for now.",
+                "Output channels to open. Playback is a stereo downmix on the outputs labelled \
+                 L and R (see Outputs); other outputs are silent for now.",
             );
             let channels_label = |channels: Option<u16>| match channels {
                 None => "Automatic (stereo)".to_owned(),

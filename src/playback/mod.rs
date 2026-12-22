@@ -13,6 +13,7 @@ pub mod engine;
 pub mod mixer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod output;
+pub mod output_labels;
 mod resample;
 
 use std::{ops::Range, sync::Arc};
@@ -20,7 +21,7 @@ use std::{ops::Range, sync::Arc};
 use anyhow::Result;
 
 use self::{
-    downmix::{DownmixEngine, MonoTarget, STEREO_OUTPUTS, StereoDownmix, bind, resolve_roles},
+    downmix::{DownmixEngine, MonoTarget, StereoDownmix, bind, resolve_roles},
     mixer::{Mixer, Source, output_gains_for_input},
 };
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
@@ -57,6 +58,25 @@ pub struct OutputConfig {
     pub channels: Option<u16>,
     /// Device buffer in frames; the default when `None` (see `output::buffer_frames`).
     pub buffer_frames: Option<u32>,
+    /// Speaker role of each output, per device (all devices, not only the chosen one).
+    pub labels: output_labels::OutputLabels,
+}
+
+impl OutputConfig {
+    /// Key of the chosen device in [`Self::labels`]: host and device as chosen, so "Default"
+    /// is its own key.
+    pub fn device_key(&self) -> String {
+        format!(
+            "{} | {}",
+            self.host.as_deref().unwrap_or("default host"),
+            self.device.as_deref().unwrap_or("default device")
+        )
+    }
+
+    /// Roles of the chosen device's `nr_outputs` outputs, and whether the user set them.
+    pub fn output_roles(&self, nr_outputs: usize) -> (output_labels::OutputRoles, bool) {
+        self.labels.roles(&self.device_key(), nr_outputs)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -134,14 +154,17 @@ impl PlayRequest {
     }
 }
 
-/// Build the mixer for a request: default stereo downmix onto the first two of `nr_outputs`.
-/// Tracks whose buffer rate differs from `device_rate` are resampled, one resampler per group.
+/// Build the mixer for a request: the stereo downmix onto the outputs labelled L and R (C for
+/// the mono option), see [`output_labels::stereo_routing`]. `output_roles` has one entry per
+/// device output. Tracks whose buffer rate differs from `device_rate` are resampled, one
+/// resampler per group.
 pub fn build_mixer(
     request: &PlayRequest,
-    nr_outputs: usize,
+    output_roles: &[Option<Id>],
     mono: MonoTarget,
     device_rate: u32,
 ) -> Result<Mixer> {
+    let nr_outputs = output_roles.len();
     let mut roles = vec![Id::Mono; request.tracks.len()];
     let mut groups: Vec<usize> = request.tracks.iter().map(|t| t.group).collect();
     groups.sort_unstable();
@@ -156,9 +179,19 @@ pub fn build_mixer(
             roles[i] = role;
         }
     }
-    // NOTE: outputs beyond L/R get roles once devices can be labelled (plan step 11).
-    let plan = StereoDownmix { mono }.plan(&roles, &STEREO_OUTPUTS);
-    let wires = bind(&plan, &roles, &STEREO_OUTPUTS);
+    // Bind onto the labelled outputs, then map back to device output indices.
+    let (routing, _) = output_labels::stereo_routing(output_roles);
+    let labelled: Vec<(usize, Id)> = routing
+        .iter()
+        .enumerate()
+        .filter_map(|(output, role)| Some((output, (*role)?)))
+        .collect();
+    let labelled_roles: Vec<Id> = labelled.iter().map(|(_, role)| *role).collect();
+    let plan = StereoDownmix { mono }.plan(&roles, &labelled_roles);
+    let mut wires = bind(&plan, &roles, &labelled_roles);
+    for wire in &mut wires {
+        wire.output = labelled[wire.output].0;
+    }
     let mut mixer = Mixer::new(nr_outputs);
     for (input, track) in request.tracks.iter().enumerate() {
         let mut source = Source::new(track.buffer.clone(), output_gains_for_input(&wires, input));
@@ -386,6 +419,14 @@ impl Playback {
         return None;
     }
 
+    /// Output channels of the open stream.
+    pub fn stream_nr_outputs(&self) -> Option<usize> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.active.as_ref().map(|a| a.stream.nr_outputs);
+        #[cfg(target_arch = "wasm32")]
+        return None;
+    }
+
     /// Sample rate of the open stream.
     pub fn stream_sample_rate(&self) -> Option<u32> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -578,9 +619,10 @@ impl Playback {
                 .send(engine::Command::SetMasterGain(db_to_gain(
                     self.master_gain_db,
                 )))?;
+            let (output_roles, _) = config.output.output_roles(active.stream.nr_outputs);
             let mixer = build_mixer(
                 &request,
-                active.stream.nr_outputs,
+                &output_roles,
                 config.mono,
                 active.stream.sample_rate,
             )?;

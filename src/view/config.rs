@@ -54,7 +54,7 @@ pub(crate) fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui
 }
 
 /// A two- or three-column grid inside a section.
-fn grid(id: &str, columns: usize) -> egui::Grid {
+pub(crate) fn grid(id: &str, columns: usize) -> egui::Grid {
     egui::Grid::new(id).num_columns(columns).spacing([8.0, 4.0])
 }
 
