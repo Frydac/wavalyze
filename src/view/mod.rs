@@ -121,6 +121,7 @@ impl View {
             ctx.request_repaint();
         }
         self.model.playback.collect_garbage();
+        crate::log::set_level(self.model.user_config.log_level);
         self.model.sync_output();
         if self.model.follow_playhead() {
             ctx.request_repaint();
@@ -569,6 +570,16 @@ impl View {
             .default_size([880.0, 420.0])
             .open(&mut self.show_tracing_window)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Log level");
+                    let before = self.model.user_config.log_level;
+                    config::log_level_combo(ui, &mut self.model.user_config.log_level);
+                    if self.model.user_config.log_level != before {
+                        self.model.user_config.save_to_storage();
+                    }
+                    ui.label("ℹ").on_hover_text(config::LOG_LEVEL_HELP);
+                });
+                ui.separator();
                 ui.add(egui_tracing::Logs::new(self.tracing_collector.clone()));
             });
     }

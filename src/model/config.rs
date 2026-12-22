@@ -32,6 +32,8 @@ pub struct Config {
     /// Higher values make the readout appear earlier while zooming in; zero disables it.
     pub sample_value_ruler_max_samples_per_pixel: f32,
     pub value_display_scale: ValueDisplayScale,
+    /// Level of wavalyze's log messages (terminal and the Log panel).
+    pub log_level: crate::log::LogLevel,
     pub blocks: BlockConfig,
     pub timeline_rulers: TimelineRulerConfig,
     /// Scroll-wheel pan/zoom sensitivity and direction, per axis.
@@ -284,6 +286,7 @@ impl Default for Config {
             use_file_colors_for_waveforms: false,
             sample_value_ruler_max_samples_per_pixel: 1.0,
             value_display_scale: ValueDisplayScale::default(),
+            log_level: crate::log::LogLevel::default(),
             shortcuts: ShortcutConfig::default(),
             selection: SelectionConfig::default(),
             track: TrackConfig::default(),
@@ -878,5 +881,19 @@ mod output_config_tests {
         let text = toml::to_string(&config).unwrap();
         let restored: Config = toml::from_str(&text).unwrap();
         assert_eq!(restored.playback.output, config.playback.output);
+    }
+
+    #[test]
+    fn the_log_level_round_trips_and_defaults_to_warn() {
+        let config = Config {
+            log_level: crate::log::LogLevel::Info,
+            ..Config::default()
+        };
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("log_level = \"Info\""), "{text}");
+        let restored: Config = toml::from_str(&text).unwrap();
+        assert_eq!(restored.log_level, crate::log::LogLevel::Info);
+        let old: Config = toml::from_str("tracks_width_info = 250.0").unwrap();
+        assert_eq!(old.log_level, crate::log::LogLevel::Warn);
     }
 }

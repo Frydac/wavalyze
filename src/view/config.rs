@@ -197,6 +197,46 @@ pub fn show_general(ui: &mut egui::Ui, config: &mut model::Config) {
             ui.end_row();
         });
     });
+
+    section(ui, "Logging", |ui| {
+        grid("logging_grid", 2).show(ui, |ui| {
+            ui.label("Log level");
+            log_level_combo(ui, &mut config.log_level);
+            ui.end_row();
+        });
+    });
+}
+
+/// What the log level means and when to change it.
+pub const LOG_LEVEL_HELP: &str =
+    "Which messages are recorded, in the terminal and the Tracing window.
+
+• Error, Warn: problems only (default Warn)
+• Info: also what the app is doing
+• Debug, Trace: very detailed, for tracking down bugs
+
+The level buttons in the log only filter what was recorded.";
+
+/// The log level setting, greyed out (saying why) when the command line or environment set the
+/// level for this run. Used in the settings and in the Tracing window.
+pub fn log_level_combo(ui: &mut egui::Ui, level: &mut crate::log::LogLevel) {
+    use strum::IntoEnumIterator;
+    let overridden = crate::log::level_override();
+    ui.add_enabled_ui(overridden.is_none(), |ui| {
+        egui::ComboBox::from_id_salt("log_level")
+            .selected_text(level.label())
+            .show_ui(ui, |ui| {
+                for option in crate::log::LogLevel::iter() {
+                    ui.selectable_value(level, option, option.label());
+                }
+            })
+            .response
+            .on_hover_text(LOG_LEVEL_HELP)
+            .on_disabled_hover_text("Set for this run on the command line or environment.");
+    });
+    if let Some(source) = overridden {
+        ui.weak(format!("(overridden by {source})"));
+    }
 }
 
 pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
