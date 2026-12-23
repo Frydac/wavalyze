@@ -469,16 +469,8 @@ fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, r
     }
 }
 
-/// M and S toggles, right-aligned on the sidebar's top line. Shift: all tracks of the file.
-/// Ctrl on M: unmute all; on S: solo only these.
+/// ◎ M S, right-aligned on the top line of the track panel.
 fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {
-    let Some((mute, solo, mono)) = model
-        .tracks
-        .get_track(track_id)
-        .map(|t| (t.mute, t.solo, t.mono))
-    else {
-        return;
-    };
     let mut ui = component_ui(
         ui,
         track_id,
@@ -487,81 +479,7 @@ fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: e
         egui::Layout::right_to_left(egui::Align::Center),
     );
     ui.spacing_mut().item_spacing = egui::Vec2::new(3.0, 3.0);
-    let ui = &mut ui;
-    let toggle = |ui: &mut egui::Ui, on: bool, text: &str, on_color: egui::Color32, hover: &str| {
-        let text = egui::RichText::new(text);
-        let text = if on {
-            text.color(egui::Color32::BLACK)
-        } else {
-            text
-        };
-        let mut button = egui::Button::new(text).small();
-        if on {
-            button = button.fill(on_color);
-        }
-        ui.add(button).on_hover_text(hover)
-    };
-    let modifiers = ui.input(|i| i.modifiers);
-    let audible = model.is_track_audible(track_id);
-    let silent_note = if audible { "" } else { "\n\nNot heard now." };
-    if toggle(
-        ui,
-        solo,
-        "S",
-        egui::Color32::from_rgb(0x60, 0xc0, 0x60),
-        &format!(
-            "Solo: only soloed tracks play (also when muted)\n• Shift+click: all tracks of this \
-             file\n• Ctrl+click: solo only this; with Shift, only this file{silent_note}"
-        ),
-    )
-    .clicked()
-    {
-        model.actions.push(Action::ToggleSolo {
-            track_id,
-            whole_file: modifiers.shift,
-            exclusive: modifiers.command,
-        });
-    }
-    if toggle(
-        ui,
-        mute,
-        "M",
-        egui::Color32::from_rgb(0xe0, 0xa0, 0x30),
-        &format!(
-            "Mute\n• Shift+click: all tracks of this file\n• Ctrl+click: unmute all{silent_note}"
-        ),
-    )
-    .clicked()
-    {
-        model.actions.push(Action::ToggleMute {
-            track_id,
-            whole_file: modifiers.shift,
-            unmute_all: modifiers.command,
-        });
-    }
-    let all_mono_note = if model.user_config.playback.all_mono {
-        "\n\nAll tracks play as mono now (Mono in the transport bar)."
-    } else {
-        ""
-    };
-    if toggle(
-        ui,
-        mono,
-        "◎",
-        egui::Color32::from_rgb(0x60, 0xa0, 0xe0),
-        &format!(
-            "Play as mono: 0 dB on L and R (or C), ignoring the channel role; LFE is heard \
-             too\n• Shift+click: all tracks of this file\n• Ctrl+click: all tracks{all_mono_note}"
-        ),
-    )
-    .clicked()
-    {
-        model.actions.push(Action::ToggleMono {
-            track_id,
-            whole_file: modifiers.shift,
-            all: modifiers.command,
-        });
-    }
+    super::mute_solo::buttons(&mut ui, model, super::mute_solo::Target::Track(track_id));
 }
 
 fn ui_y_zoom_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {

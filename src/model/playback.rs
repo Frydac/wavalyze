@@ -5,7 +5,11 @@ use anyhow::Result;
 use slotmap::{Key, KeyData};
 
 use crate::{
-    model::{Model, selection_info::SelectionInfoE, track::TrackId},
+    model::{
+        Model,
+        selection_info::SelectionInfoE,
+        track::{TrackFlag, TrackId},
+    },
     playback::{PlayRequest, SourceState, TrackInput, start_position},
 };
 
@@ -40,84 +44,80 @@ impl Model {
             .is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo))
     }
 
+    /// The tracks of a file's channels (channels not loaded have none).
+    pub fn file_track_ids(&self, file_id: crate::wav::file::FileId) -> Vec<TrackId> {
+        self.files
+            .get(file_id)
+            .map(|file| self.tracks_of(file))
+            .unwrap_or_default()
+    }
+
+    fn tracks_of(&self, file: &crate::wav::file::File) -> Vec<TrackId> {
+        file.channels
+            .values()
+            .filter_map(|channel| self.find_track_id_for_buffer(channel.buffer_id))
+            .collect()
+    }
+
     /// The track, or with `whole_file` all tracks of its file (a track without a file alone).
     fn mute_solo_targets(&self, track_id: TrackId, whole_file: bool) -> Vec<TrackId> {
         let file = whole_file
             .then(|| self.get_file_channel_for_track(track_id))
             .flatten();
         match file {
-            Some((file, _)) => file
-                .channels
-                .values()
-                .filter_map(|channel| self.find_track_id_for_buffer(channel.buffer_id))
-                .collect(),
+            Some((file, _)) => self.tracks_of(file),
             None => vec![track_id],
         }
     }
 
-    /// Toggle mute of the track (or, with `whole_file`, of all tracks of its file, to the
-    /// opposite of this track's state). `unmute_all` unmutes every track instead.
-    pub fn toggle_mute(&mut self, track_id: TrackId, whole_file: bool, unmute_all: bool) {
-        if unmute_all {
-            for track in self.tracks.tracks.values_mut() {
-                track.mute = false;
-            }
-            return;
-        }
-        let Some(mute) = self.tracks.get_track(track_id).map(|t| !t.mute) else {
-            return;
-        };
-        for id in self.mute_solo_targets(track_id, whole_file) {
-            if let Some(track) = self.tracks.get_track_mut(id) {
-                track.mute = mute;
-            }
-        }
-    }
-
-    /// Toggle a flag (mute or solo) of the selected tracks, else of the last clicked one: on
-    /// for all when any is off, else off for all.
-    pub fn toggle_selected(&mut self, flag: impl Fn(&mut crate::model::track::Track) -> &mut bool) {
-        let mut ids: Vec<TrackId> = self.tracks.track_selection.selected_ids().collect();
-        if ids.is_empty() {
-            ids.extend(self.tracks.track_selection.anchor());
-        }
-        let mut on = false;
-        for &id in &ids {
-            if let Some(track) = self.tracks.tracks.get_mut(id) {
-                on |= !*flag(track);
-            }
-        }
-        for id in ids {
-            if let Some(track) = self.tracks.tracks.get_mut(id) {
-                *flag(track) = on;
-            }
-        }
-    }
-
-    /// Toggle solo like [`Self::toggle_mute`]. `exclusive` solos only these tracks (all other
-    /// solos off), or turns them off when they already were the only soloed ones.
-    pub fn toggle_solo(&mut self, track_id: TrackId, whole_file: bool, exclusive: bool) {
-        let Some(this) = self.tracks.get_track(track_id) else {
+    /// Toggle a flag (◎ M S) of the track, or with `whole_file` of all tracks of its file, to
+    /// the opposite of this track's state. `exclusive`: set it on these tracks only (off on all
+    /// others), or off when these already were the only ones with it.
+    pub fn toggle_flag(
+        &mut self,
+        flag: TrackFlag,
+        track_id: TrackId,
+        whole_file: bool,
+        exclusive: bool,
+    ) {
+        let Some(this) = self.tracks.get_track(track_id).map(|t| flag.get(t)) else {
             return;
         };
         let targets = self.mute_solo_targets(track_id, whole_file);
-        let solo = if exclusive {
+        let on = if exclusive {
             let only_these = self
                 .tracks
                 .tracks
                 .iter()
-                .all(|(id, track)| track.solo == targets.contains(&id));
-            let solo = !only_these;
+                .all(|(id, track)| flag.get(track) == targets.contains(&id));
             for track in self.tracks.tracks.values_mut() {
-                track.solo = false;
+                *flag.get_mut(track) = false;
             }
-            solo
+            !only_these
         } else {
-            !this.solo
+            !this
         };
         for id in targets {
             if let Some(track) = self.tracks.get_track_mut(id) {
-                track.solo = solo;
+                *flag.get_mut(track) = on;
+            }
+        }
+    }
+
+    /// Toggle a flag of the selected tracks, else of the last clicked one: on for all when any
+    /// is off, else off for all.
+    pub fn toggle_selected(&mut self, flag: TrackFlag) {
+        let mut ids: Vec<TrackId> = self.tracks.track_selection.selected_ids().collect();
+        if ids.is_empty() {
+            ids.extend(self.tracks.track_selection.anchor());
+        }
+        let on = ids
+            .iter()
+            .filter_map(|&id| self.tracks.get_track(id))
+            .any(|track| !flag.get(track));
+        for id in ids {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                *flag.get_mut(track) = on;
             }
         }
     }
@@ -126,24 +126,6 @@ impl Model {
     pub fn is_track_mono(&self, track_id: TrackId) -> bool {
         self.user_config.playback.all_mono
             || self.tracks.get_track(track_id).is_some_and(|t| t.mono)
-    }
-
-    /// Toggle "play as mono" of the track, or of all tracks of its file (`whole_file`), or of
-    /// all tracks (`all`), to the opposite of this track's state.
-    pub fn toggle_mono(&mut self, track_id: TrackId, whole_file: bool, all: bool) {
-        let Some(mono) = self.tracks.get_track(track_id).map(|t| !t.mono) else {
-            return;
-        };
-        let targets = if all {
-            self.tracks.tracks.keys().collect()
-        } else {
-            self.mute_solo_targets(track_id, whole_file)
-        };
-        for id in targets {
-            if let Some(track) = self.tracks.get_track_mut(id) {
-                track.mono = mono;
-            }
-        }
     }
 
     /// Send the playing tracks' state (heard, mono) to the playback; it sends only changes.
@@ -519,7 +501,11 @@ mod page_tests {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use crate::{audio::Id, model::Model, wav};
+    use crate::{
+        audio::Id,
+        model::{Model, track::TrackFlag},
+        wav,
+    };
 
     fn write_mono_wav(name: &str, sample_rate: u32) -> std::path::PathBuf {
         let dir = std::path::PathBuf::from("target/test_output/playback");
@@ -584,37 +570,44 @@ mod tests {
     fn solo_wins_over_mute_and_hidden_tracks_are_silent() {
         let (mut model, ids) = three_tracks("solo_wins_over_mute_and_hidden_tracks_are_silent");
         assert_eq!(heard(&model, &ids), [true, true, true]);
-        model.toggle_mute(ids[0], false, false);
+        model.toggle_flag(TrackFlag::Mute, ids[0], false, false);
         assert_eq!(heard(&model, &ids), [false, true, true]);
-        model.toggle_solo(ids[0], false, false);
+        model.toggle_flag(TrackFlag::Solo, ids[0], false, false);
         assert_eq!(heard(&model, &ids), [true, false, false], "solo wins");
         // A hidden solo does not count, and hidden tracks are silent.
         model.tracks.set_track_visibility(ids[0], false);
         assert_eq!(heard(&model, &ids), [false, true, true]);
         model.tracks.set_track_visibility(ids[2], false);
         assert_eq!(heard(&model, &ids), [false, true, false]);
-        model.toggle_mute(ids[1], false, true);
-        assert!(model.tracks.tracks.values().all(|t| !t.mute), "unmute all");
+        // Ctrl on M: mute only this one.
+        model.toggle_flag(TrackFlag::Mute, ids[1], false, true);
+        let mutes: Vec<bool> = ids
+            .iter()
+            .map(|&id| model.tracks.get_track(id).unwrap().mute)
+            .collect();
+        assert_eq!(mutes, [false, true, false]);
+        model.toggle_flag(TrackFlag::Mute, ids[1], false, true);
+        assert!(model.tracks.tracks.values().all(|t| !t.mute), "again: off");
     }
 
     #[test]
     fn shift_applies_to_the_file_and_ctrl_solo_is_exclusive() {
         let (mut model, ids) = three_tracks("shift_applies_to_the_file_and_ctrl_solo_is_exclusive");
-        model.toggle_mute(ids[1], true, false);
+        model.toggle_flag(TrackFlag::Mute, ids[1], true, false);
         assert_eq!(heard(&model, &ids), [false, false, true]);
-        model.toggle_mute(ids[0], true, false);
+        model.toggle_flag(TrackFlag::Mute, ids[0], true, false);
         assert_eq!(heard(&model, &ids), [true, true, true]);
-        model.toggle_solo(ids[2], false, false);
-        model.toggle_solo(ids[0], true, true);
+        model.toggle_flag(TrackFlag::Solo, ids[2], false, false);
+        model.toggle_flag(TrackFlag::Solo, ids[0], true, true);
         let solos: Vec<bool> = ids
             .iter()
             .map(|&id| model.tracks.get_track(id).unwrap().solo)
             .collect();
         assert_eq!(solos, [true, true, false], "exclusive: only the file");
-        model.toggle_solo(ids[0], true, true);
+        model.toggle_flag(TrackFlag::Solo, ids[0], true, true);
         assert!(model.tracks.tracks.values().all(|t| !t.solo), "again: off");
         // The play request carries audibility.
-        model.toggle_mute(ids[2], false, false);
+        model.toggle_flag(TrackFlag::Mute, ids[2], false, false);
         let request = model.play_request().unwrap();
         let audible: Vec<bool> = request.tracks.iter().map(|t| t.audible).collect();
         assert_eq!(audible, [true, true, false]);
@@ -636,9 +629,9 @@ mod tests {
             .apply(ids[2], TrackSelectionMode::Toggle, &order);
         model.tracks.get_track_mut(ids[0]).unwrap().mute = true;
         // One of them is unmuted: mute both.
-        model.toggle_selected(|t| &mut t.mute);
+        model.toggle_selected(TrackFlag::Mute);
         assert_eq!(heard(&model, &ids), [false, true, false]);
-        model.toggle_selected(|t| &mut t.mute);
+        model.toggle_selected(TrackFlag::Mute);
         assert_eq!(heard(&model, &ids), [true, true, true]);
     }
 
@@ -648,12 +641,12 @@ mod tests {
         let mono = |model: &Model| -> Vec<bool> {
             ids.iter().map(|&id| model.is_track_mono(id)).collect()
         };
-        model.toggle_mono(ids[2], false, false);
+        model.toggle_flag(TrackFlag::Mono, ids[2], false, false);
         assert_eq!(mono(&model), [false, false, true]);
-        model.toggle_mono(ids[0], true, false);
+        model.toggle_flag(TrackFlag::Mono, ids[0], true, false);
         assert_eq!(mono(&model), [true, true, true]);
-        model.toggle_mono(ids[0], false, true);
-        assert_eq!(mono(&model), [false, false, false], "Ctrl: all");
+        model.toggle_flag(TrackFlag::Mono, ids[0], false, true);
+        assert_eq!(mono(&model), [true, false, false], "Ctrl: only this");
         model.user_config.playback.all_mono = true;
         assert_eq!(mono(&model), [true, true, true]);
         let request = model.play_request().unwrap();

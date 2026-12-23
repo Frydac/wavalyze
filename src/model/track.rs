@@ -64,6 +64,32 @@ pub struct Track {
     pub show_peak_marker: bool,
 }
 
+/// A per-track playback switch, toggled by the ◎ M S buttons and shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackFlag {
+    Mono,
+    Mute,
+    Solo,
+}
+
+impl TrackFlag {
+    pub fn get(self, track: &Track) -> bool {
+        match self {
+            Self::Mono => track.mono,
+            Self::Mute => track.mute,
+            Self::Solo => track.solo,
+        }
+    }
+
+    pub fn get_mut(self, track: &mut Track) -> &mut bool {
+        match self {
+            Self::Mono => &mut track.mono,
+            Self::Mute => &mut track.mute,
+            Self::Solo => &mut track.solo,
+        }
+    }
+}
+
 impl Track {
     pub fn new2(buffer_id: BufferId, sample_rate: u32, track_config: &TrackConfig) -> Result<Self> {
         let single = Single::new(buffer_id)?;

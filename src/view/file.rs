@@ -108,9 +108,20 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                     {
                         model.actions.push(Action::SetFileColor { file_id: row.file_id, color });
                     }
-                    let drag = ui.dnd_drag_source(ui.id().with("file_drag"), row.file_id, |ui| {
-                        add_row_label(ui, &row.title)
-                    });
+                    // ◎ M S right-aligned; the title takes the rest.
+                    let drag = ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            super::mute_solo::buttons(
+                                ui,
+                                model,
+                                super::mute_solo::Target::File(row.file_id),
+                            );
+                            ui.dnd_drag_source(ui.id().with("file_drag"), row.file_id, |ui| {
+                                add_row_label(ui, &row.title)
+                            })
+                        })
+                        .inner;
                     drag.inner
                         .on_hover_text(row.hover_text)
                         .context_menu(|ui| {

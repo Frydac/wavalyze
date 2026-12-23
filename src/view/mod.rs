@@ -16,6 +16,7 @@ mod file_loader;
 pub mod fps;
 pub mod grid;
 pub mod jobs;
+mod mute_solo;
 mod overview;
 pub mod perf;
 pub mod ruler;

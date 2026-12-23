@@ -3,7 +3,7 @@
 //! Most shortcuts queue model actions. Opening the file picker is reported to
 //! the view because the view owns the dialog and receives its result.
 
-use crate::model::{Action, tracks::Tracks};
+use crate::model::{Action, track::TrackFlag, tracks::Tracks};
 use egui::{Key, KeyboardShortcut, Modifiers};
 use egui_custom_widgets::focused_widget_is_digitwise_editor;
 use tracing::warn;
@@ -478,8 +478,12 @@ fn dispatch_scoped_shortcuts(
                     ShortcutAction::ToggleLoop => actions.push(Action::ToggleLoop),
                     ShortcutAction::SetLoopToSelection => actions.push(Action::SetLoopToSelection),
                     ShortcutAction::ClearLoop => actions.push(Action::ClearLoop),
-                    ShortcutAction::ToggleMute => actions.push(Action::ToggleMuteSelected),
-                    ShortcutAction::ToggleSolo => actions.push(Action::ToggleSoloSelected),
+                    ShortcutAction::ToggleMute => {
+                        actions.push(Action::ToggleSelected(TrackFlag::Mute))
+                    }
+                    ShortcutAction::ToggleSolo => {
+                        actions.push(Action::ToggleSelected(TrackFlag::Solo))
+                    }
                     ShortcutAction::ClearSolos => actions.push(Action::ClearSolos),
                     ShortcutAction::ToggleAllMono => actions.push(Action::ToggleAllMono),
                 }
@@ -506,7 +510,7 @@ fn navigation_surface_hovered(ctx: &egui::Context, tracks: &Tracks) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{ShortcutAction, ShortcutBinding, ShortcutConfig, ShortcutScope};
-    use crate::model::{Action, tracks::Tracks};
+    use crate::model::{Action, track::TrackFlag, tracks::Tracks};
     use egui::{Context, Event, Key, Modifiers, RawInput};
 
     #[test]
@@ -946,11 +950,11 @@ mod tests {
     fn mute_and_solo_keys_do_not_clash_with_one_hand_zoom() {
         assert!(matches!(
             actions_for(Key::M, Modifiers::NONE).as_slice(),
-            [Action::ToggleMuteSelected]
+            [Action::ToggleSelected(TrackFlag::Mute)]
         ));
         assert!(matches!(
             actions_for(Key::S, Modifiers::SHIFT).as_slice(),
-            [Action::ToggleSoloSelected]
+            [Action::ToggleSelected(TrackFlag::Solo)]
         ));
         assert!(matches!(
             actions_for(Key::S, Modifiers::ALT).as_slice(),

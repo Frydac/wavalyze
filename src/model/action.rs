@@ -6,7 +6,11 @@
 use crate::{
     audio::BufferId,
     model::{
-        PixelCoord, hover_info::HoverInfoE, jobs, selection_info::SelectionInfoE, track::TrackId,
+        PixelCoord,
+        hover_info::HoverInfoE,
+        jobs,
+        selection_info::SelectionInfoE,
+        track::{TrackFlag, TrackId},
         track_selection::TrackSelectionMode,
     },
     wav,
@@ -222,14 +226,9 @@ pub enum Action {
     SetTestOutput(Option<usize>),
     /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
-    /// Toggle mute of a track, or of all tracks of its file; `unmute_all` unmutes every track.
-    ToggleMute {
-        track_id: TrackId,
-        whole_file: bool,
-        unmute_all: bool,
-    },
-    /// Toggle solo of a track, or of all tracks of its file; `exclusive` solos only these.
-    ToggleSolo {
+    /// Toggle ◎, M or S of a track, or of all tracks of its file; `exclusive`: only these.
+    ToggleTrackFlag {
+        flag: TrackFlag,
         track_id: TrackId,
         whole_file: bool,
         exclusive: bool,
@@ -242,18 +241,10 @@ pub enum Action {
     SetLoopToSelection,
     /// Remove the loop region (loop repeats everything).
     ClearLoop,
-    /// Toggle mute of the selected tracks (else the last clicked one).
-    ToggleMuteSelected,
-    /// Toggle solo of the selected tracks (else the last clicked one).
-    ToggleSoloSelected,
+    /// Toggle ◎, M or S of the selected tracks (else the last clicked one).
+    ToggleSelected(TrackFlag),
     /// Turn every solo off.
     ClearSolos,
-    /// Toggle "play as mono" of a track, of all tracks of its file, or of all tracks.
-    ToggleMono {
-        track_id: TrackId,
-        whole_file: bool,
-        all: bool,
-    },
     /// Toggle the global "play everything as mono" switch (saved).
     ToggleAllMono,
     /// Gain on all playback outputs, in dB.
@@ -476,16 +467,12 @@ impl Action {
                     tracing::warn!("Test signal: {e:#}");
                 }
             }
-            Action::ToggleMute {
-                track_id,
-                whole_file,
-                unmute_all,
-            } => model.toggle_mute(track_id, whole_file, unmute_all),
-            Action::ToggleSolo {
+            Action::ToggleTrackFlag {
+                flag,
                 track_id,
                 whole_file,
                 exclusive,
-            } => model.toggle_solo(track_id, whole_file, exclusive),
+            } => model.toggle_flag(flag, track_id, whole_file, exclusive),
             Action::TogglePlayback => {
                 // Logged, not returned, for the same reason as the test signal.
                 if let Err(e) = model.toggle_playback() {
@@ -498,13 +485,7 @@ impl Action {
                 }
             }
             Action::ResetPeak => model.playback.reset_peak(),
-            Action::ToggleMuteSelected => model.toggle_selected(|track| &mut track.mute),
-            Action::ToggleSoloSelected => model.toggle_selected(|track| &mut track.solo),
-            Action::ToggleMono {
-                track_id,
-                whole_file,
-                all,
-            } => model.toggle_mono(track_id, whole_file, all),
+            Action::ToggleSelected(flag) => model.toggle_selected(flag),
             Action::ToggleAllMono => {
                 let playback = &mut model.user_config.playback;
                 playback.all_mono = !playback.all_mono;
