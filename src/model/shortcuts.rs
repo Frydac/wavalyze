@@ -24,10 +24,13 @@ pub enum ShortcutAction {
     ToggleLoop,
     SetLoopToSelection,
     ClearLoop,
+    ToggleMute,
+    ToggleSolo,
+    ClearSolos,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -40,6 +43,9 @@ impl ShortcutAction {
         Self::ToggleLoop,
         Self::SetLoopToSelection,
         Self::ClearLoop,
+        Self::ToggleMute,
+        Self::ToggleSolo,
+        Self::ClearSolos,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +62,9 @@ impl ShortcutAction {
             Self::ToggleLoop => "Loop On/Off",
             Self::SetLoopToSelection => "Set Loop To Selection",
             Self::ClearLoop => "Clear Loop",
+            Self::ToggleMute => "Mute Selected Tracks",
+            Self::ToggleSolo => "Solo Selected Tracks",
+            Self::ClearSolos => "Clear All Solos",
         }
     }
 }
@@ -120,6 +129,11 @@ impl ShortcutBinding {
 
     pub fn with_scope(mut self, scope: ShortcutScope) -> Self {
         self.scope = scope;
+        self
+    }
+
+    pub fn with_alt(mut self) -> Self {
+        self.alt = true;
         self
     }
 
@@ -286,6 +300,15 @@ impl ShortcutConfig {
             (ShortcutAction::ClearLoop, scope) => {
                 ShortcutBinding::new(action, "Escape").with_scope(scope)
             }
+            (ShortcutAction::ToggleMute, scope) => {
+                ShortcutBinding::new(action, "M").with_scope(scope)
+            }
+            (ShortcutAction::ToggleSolo, scope) => ShortcutBinding::new(action, "S")
+                .with_scope(scope)
+                .with_shift(),
+            (ShortcutAction::ClearSolos, scope) => ShortcutBinding::new(action, "S")
+                .with_scope(scope)
+                .with_alt(),
         }
     }
 
@@ -449,6 +472,9 @@ fn dispatch_scoped_shortcuts(
                     ShortcutAction::ToggleLoop => actions.push(Action::ToggleLoop),
                     ShortcutAction::SetLoopToSelection => actions.push(Action::SetLoopToSelection),
                     ShortcutAction::ClearLoop => actions.push(Action::ClearLoop),
+                    ShortcutAction::ToggleMute => actions.push(Action::ToggleMuteSelected),
+                    ShortcutAction::ToggleSolo => actions.push(Action::ToggleSoloSelected),
+                    ShortcutAction::ClearSolos => actions.push(Action::ClearSolos),
                 }
             }
         }
@@ -871,6 +897,61 @@ mod tests {
         assert!(matches!(
             actions.as_slice(),
             [Action::ZoomToSelectionLeftEdge]
+        ));
+    }
+
+    /// The actions one key press over the tracks gives.
+    fn actions_for(key: Key, modifiers: Modifiers) -> Vec<Action> {
+        let ctx = Context::default();
+        let mut actions = Vec::new();
+        let mut tracks = Tracks::default();
+        tracks
+            .ruler
+            .set_screen_rect(crate::rect::Rect::new(0.0, 0.0, 100.0, 100.0));
+        let _ = ctx.run(
+            RawInput {
+                events: vec![
+                    Event::PointerMoved(egui::pos2(10.0, 10.0)),
+                    Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                super::dispatch_shortcuts(
+                    ctx,
+                    &tracks,
+                    &Default::default(),
+                    &ShortcutConfig::default(),
+                    &mut actions,
+                );
+            },
+        );
+        actions
+    }
+
+    #[test]
+    fn mute_and_solo_keys_do_not_clash_with_one_hand_zoom() {
+        assert!(matches!(
+            actions_for(Key::M, Modifiers::NONE).as_slice(),
+            [Action::ToggleMuteSelected]
+        ));
+        assert!(matches!(
+            actions_for(Key::S, Modifiers::SHIFT).as_slice(),
+            [Action::ToggleSoloSelected]
+        ));
+        assert!(matches!(
+            actions_for(Key::S, Modifiers::ALT).as_slice(),
+            [Action::ClearSolos]
+        ));
+        assert!(matches!(
+            actions_for(Key::S, Modifiers::NONE).as_slice(),
+            [Action::ZoomToSelection]
         ));
     }
 }

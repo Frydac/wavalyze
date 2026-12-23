@@ -242,6 +242,12 @@ pub enum Action {
     SetLoopToSelection,
     /// Remove the loop region (loop repeats everything).
     ClearLoop,
+    /// Toggle mute of the selected tracks (else the last clicked one).
+    ToggleMuteSelected,
+    /// Toggle solo of the selected tracks (else the last clicked one).
+    ToggleSoloSelected,
+    /// Turn every solo off.
+    ClearSolos,
     /// Gain on all playback outputs, in dB.
     SetMasterGain(f32),
     /// Clear the held peak (and the clip light).
@@ -484,6 +490,13 @@ impl Action {
                 }
             }
             Action::ResetPeak => model.playback.reset_peak(),
+            Action::ToggleMuteSelected => model.toggle_selected(|track| &mut track.mute),
+            Action::ToggleSoloSelected => model.toggle_selected(|track| &mut track.solo),
+            Action::ClearSolos => {
+                for track in model.tracks.tracks.values_mut() {
+                    track.solo = false;
+                }
+            }
             Action::SetLoopToSelection => {
                 if let Err(e) = model.set_loop_to_selection() {
                     tracing::warn!("Playback: {e:#}");

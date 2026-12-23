@@ -74,6 +74,26 @@ impl Model {
         }
     }
 
+    /// Toggle a flag (mute or solo) of the selected tracks, else of the last clicked one: on
+    /// for all when any is off, else off for all.
+    pub fn toggle_selected(&mut self, flag: impl Fn(&mut crate::model::track::Track) -> &mut bool) {
+        let mut ids: Vec<TrackId> = self.tracks.track_selection.selected_ids().collect();
+        if ids.is_empty() {
+            ids.extend(self.tracks.track_selection.anchor());
+        }
+        let mut on = false;
+        for &id in &ids {
+            if let Some(track) = self.tracks.tracks.get_mut(id) {
+                on |= !*flag(track);
+            }
+        }
+        for id in ids {
+            if let Some(track) = self.tracks.tracks.get_mut(id) {
+                *flag(track) = on;
+            }
+        }
+    }
+
     /// Toggle solo like [`Self::toggle_mute`]. `exclusive` solos only these tracks (all other
     /// solos off), or turns them off when they already were the only soloed ones.
     pub fn toggle_solo(&mut self, track_id: TrackId, whole_file: bool, exclusive: bool) {
@@ -551,6 +571,27 @@ mod tests {
         let request = model.play_request().unwrap();
         let audible: Vec<bool> = request.tracks.iter().map(|t| t.audible).collect();
         assert_eq!(audible, [true, true, false]);
+    }
+
+    #[test]
+    fn shortcuts_toggle_the_selected_tracks_else_the_last_clicked() {
+        use crate::model::track_selection::TrackSelectionMode;
+        let (mut model, ids) = three_tracks();
+        let order = model.tracks.tracks_order.clone();
+        model
+            .tracks
+            .track_selection
+            .apply(ids[0], TrackSelectionMode::Replace, &order);
+        model
+            .tracks
+            .track_selection
+            .apply(ids[2], TrackSelectionMode::Toggle, &order);
+        model.tracks.get_track_mut(ids[0]).unwrap().mute = true;
+        // One of them is unmuted: mute both.
+        model.toggle_selected(|t| &mut t.mute);
+        assert_eq!(heard(&model, &ids), [false, true, false]);
+        model.toggle_selected(|t| &mut t.mute);
+        assert_eq!(heard(&model, &ids), [true, true, true]);
     }
 
     #[test]

@@ -239,6 +239,12 @@ fn ui_waveform(
     {
         waveform_colors.waveform = color;
     }
+    // Tracks that are not heard (muted, or left out by a solo) are dimmed.
+    if !model.is_track_audible(track_id) {
+        waveform_colors.waveform = waveform_colors.waveform.gamma_multiply(0.35);
+        waveform_colors.waveform_hovered_sample =
+            waveform_colors.waveform_hovered_sample.gamma_multiply(0.5);
+    }
     let track = model
         .tracks
         .get_track_mut(track_id)
