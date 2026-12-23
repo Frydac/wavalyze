@@ -307,6 +307,14 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                 .on_hover_text("Page the view along when the playhead leaves it.");
             ui.end_row();
 
+            ui.label("Click while playing");
+            ui.checkbox(&mut playback.click_jumps, "Jumps there")
+                .on_hover_text(
+                    "On: a click on a waveform moves the playhead there and plays on. Off: it \
+                     only sets the play cursor, where the next play starts.",
+                );
+            ui.end_row();
+
             ui.label("Pause");
             ui.checkbox(&mut playback.pause_moves_cursor, "Moves the play cursor")
                 .on_hover_text(

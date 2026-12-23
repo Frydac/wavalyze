@@ -46,6 +46,9 @@ pub struct PlaybackConfig {
     pub stop_at_selection_end: bool,
     /// Play every track as mono (0 dB on L and R, or C), on top of the per-track switches.
     pub all_mono: bool,
+    /// A click on a waveform while playing also moves the playhead there (playback goes on).
+    /// Off: it only sets the play cursor, where the next play starts.
+    pub click_jumps: bool,
     /// Which device to play on, and how.
     pub output: OutputConfig,
 }
@@ -133,6 +136,7 @@ impl Default for PlaybackConfig {
             pause_moves_cursor: false,
             stop_at_selection_end: true,
             all_mono: false,
+            click_jumps: false,
             lfe: LfeDownmix::default(),
             output: OutputConfig::default(),
         }

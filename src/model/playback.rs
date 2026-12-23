@@ -301,9 +301,18 @@ impl Model {
         Some(range.start as f64 / rate..range.end as f64 / rate)
     }
 
-    /// Set where the next play starts; playback that is running goes on.
+    /// Set where the next play starts. While playing, playback goes on, or with the "click
+    /// jumps" setting jumps there (with loop on, by the start rule of [`Self::play_from`]).
     pub fn set_play_cursor(&mut self, seconds: f64) {
         self.transport.play_cursor = seconds;
+        if self.user_config.playback.click_jumps && self.playback.is_playing() {
+            tracing::info!("Playback jumps to {seconds:.3} s (click)");
+            match self.play_from(seconds) {
+                Ok(Some(start)) => self.transport.play_cursor = start,
+                Ok(None) => {}
+                Err(e) => tracing::warn!("Playback: {e:#}"),
+            }
+        }
     }
 
     /// Where the playhead is while playing, in timeline seconds.
