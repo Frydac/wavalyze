@@ -472,7 +472,11 @@ fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, r
 /// M and S toggles, right-aligned on the sidebar's top line. Shift: all tracks of the file.
 /// Ctrl on M: unmute all; on S: solo only these.
 fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {
-    let Some((mute, solo)) = model.tracks.get_track(track_id).map(|t| (t.mute, t.solo)) else {
+    let Some((mute, solo, mono)) = model
+        .tracks
+        .get_track(track_id)
+        .map(|t| (t.mute, t.solo, t.mono))
+    else {
         return;
     };
     let mut ui = component_ui(
@@ -533,6 +537,29 @@ fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: e
             track_id,
             whole_file: modifiers.shift,
             unmute_all: modifiers.command,
+        });
+    }
+    let all_mono_note = if model.user_config.playback.all_mono {
+        "\n\nAll tracks play as mono now (Mono in the transport bar)."
+    } else {
+        ""
+    };
+    if toggle(
+        ui,
+        mono,
+        "◎",
+        egui::Color32::from_rgb(0x60, 0xa0, 0xe0),
+        &format!(
+            "Play as mono: 0 dB on L and R (or C), ignoring the channel role; LFE is heard \
+             too\n• Shift+click: all tracks of this file\n• Ctrl+click: all tracks{all_mono_note}"
+        ),
+    )
+    .clicked()
+    {
+        model.actions.push(Action::ToggleMono {
+            track_id,
+            whole_file: modifiers.shift,
+            all: modifiers.command,
         });
     }
 }

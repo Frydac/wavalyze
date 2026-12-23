@@ -6,7 +6,7 @@ use slotmap::{Key, KeyData};
 
 use crate::{
     model::{Model, selection_info::SelectionInfoE, track::TrackId},
-    playback::{PlayRequest, TrackInput, start_position},
+    playback::{PlayRequest, SourceState, TrackInput, start_position},
 };
 
 /// Whether a track is heard. Hidden tracks never are. When any visible track is soloed, the
@@ -122,14 +122,41 @@ impl Model {
         }
     }
 
-    /// Send the playing tracks' audibility to the playback (it sends only changes).
-    fn sync_audible(&mut self) {
+    /// Whether the track plays as mono: its own switch, or the global one.
+    pub fn is_track_mono(&self, track_id: TrackId) -> bool {
+        self.user_config.playback.all_mono
+            || self.tracks.get_track(track_id).is_some_and(|t| t.mono)
+    }
+
+    /// Toggle "play as mono" of the track, or of all tracks of its file (`whole_file`), or of
+    /// all tracks (`all`), to the opposite of this track's state.
+    pub fn toggle_mono(&mut self, track_id: TrackId, whole_file: bool, all: bool) {
+        let Some(mono) = self.tracks.get_track(track_id).map(|t| !t.mono) else {
+            return;
+        };
+        let targets = if all {
+            self.tracks.tracks.keys().collect()
+        } else {
+            self.mute_solo_targets(track_id, whole_file)
+        };
+        for id in targets {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                track.mono = mono;
+            }
+        }
+    }
+
+    /// Send the playing tracks' state (heard, mono) to the playback; it sends only changes.
+    fn sync_source_states(&mut self) {
         let any_solo = self.any_visible_solo();
+        let all_mono = self.user_config.playback.all_mono;
         let tracks = &self.tracks;
-        let result = self.playback.set_audible(|key| {
-            tracks
-                .get_track(key_track(key))
-                .is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo))
+        let result = self.playback.set_source_states(|key| {
+            let track = tracks.get_track(key_track(key));
+            SourceState {
+                audible: track.is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo)),
+                mono: all_mono || track.is_some_and(|t| t.mono),
+            }
         });
         if let Err(e) = result {
             tracing::warn!("Playback: {e:#}");
@@ -190,7 +217,7 @@ impl Model {
     /// the same position on the new output.
     pub fn sync_output(&mut self) {
         self.playback.log_stops();
-        self.sync_audible();
+        self.sync_source_states();
         if let Err(e) = self
             .playback
             .set_stop_at_selection_end(self.user_config.playback.stop_at_selection_end)
@@ -363,6 +390,7 @@ impl Model {
                 group,
                 key: track_key(id),
                 audible: is_heard(track.visible, track.mute, track.solo, any_solo),
+                mono: self.user_config.playback.all_mono || track.mono,
             });
         }
         (!tracks.is_empty()).then_some(PlayRequest {
@@ -516,13 +544,20 @@ mod tests {
     }
 
     /// A model with a stereo file (tracks 0, 1) and a mono file (track 2).
-    fn three_tracks() -> (Model, Vec<crate::model::track::TrackId>) {
+    /// Files are named after `test`, so tests running in parallel do not share them.
+    fn three_tracks(test: &str) -> (Model, Vec<crate::model::track::TrackId>) {
         let mut model = Model::default();
         model
-            .load_wav(&wav::ReadConfig::new(write_wav("mute-stereo.wav", 2)))
+            .load_wav(&wav::ReadConfig::new(write_wav(
+                &format!("{test}-stereo.wav"),
+                2,
+            )))
             .unwrap();
         model
-            .load_wav(&wav::ReadConfig::new(write_wav("mute-mono.wav", 1)))
+            .load_wav(&wav::ReadConfig::new(write_wav(
+                &format!("{test}-mono.wav"),
+                1,
+            )))
             .unwrap();
         let ids = model.tracks.tracks_order.clone();
         assert_eq!(ids.len(), 3);
@@ -535,7 +570,7 @@ mod tests {
 
     #[test]
     fn solo_wins_over_mute_and_hidden_tracks_are_silent() {
-        let (mut model, ids) = three_tracks();
+        let (mut model, ids) = three_tracks("solo_wins_over_mute_and_hidden_tracks_are_silent");
         assert_eq!(heard(&model, &ids), [true, true, true]);
         model.toggle_mute(ids[0], false, false);
         assert_eq!(heard(&model, &ids), [false, true, true]);
@@ -552,7 +587,7 @@ mod tests {
 
     #[test]
     fn shift_applies_to_the_file_and_ctrl_solo_is_exclusive() {
-        let (mut model, ids) = three_tracks();
+        let (mut model, ids) = three_tracks("shift_applies_to_the_file_and_ctrl_solo_is_exclusive");
         model.toggle_mute(ids[1], true, false);
         assert_eq!(heard(&model, &ids), [false, false, true]);
         model.toggle_mute(ids[0], true, false);
@@ -576,7 +611,8 @@ mod tests {
     #[test]
     fn shortcuts_toggle_the_selected_tracks_else_the_last_clicked() {
         use crate::model::track_selection::TrackSelectionMode;
-        let (mut model, ids) = three_tracks();
+        let (mut model, ids) =
+            three_tracks("shortcuts_toggle_the_selected_tracks_else_the_last_clicked");
         let order = model.tracks.tracks_order.clone();
         model
             .tracks
@@ -592,6 +628,24 @@ mod tests {
         assert_eq!(heard(&model, &ids), [false, true, false]);
         model.toggle_selected(|t| &mut t.mute);
         assert_eq!(heard(&model, &ids), [true, true, true]);
+    }
+
+    #[test]
+    fn mono_per_track_per_file_all_and_globally() {
+        let (mut model, ids) = three_tracks("mono_per_track_per_file_all_and_globally");
+        let mono = |model: &Model| -> Vec<bool> {
+            ids.iter().map(|&id| model.is_track_mono(id)).collect()
+        };
+        model.toggle_mono(ids[2], false, false);
+        assert_eq!(mono(&model), [false, false, true]);
+        model.toggle_mono(ids[0], true, false);
+        assert_eq!(mono(&model), [true, true, true]);
+        model.toggle_mono(ids[0], false, true);
+        assert_eq!(mono(&model), [false, false, false], "Ctrl: all");
+        model.user_config.playback.all_mono = true;
+        assert_eq!(mono(&model), [true, true, true]);
+        let request = model.play_request().unwrap();
+        assert!(request.tracks.iter().all(|t| t.mono));
     }
 
     #[test]

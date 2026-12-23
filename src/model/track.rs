@@ -58,6 +58,8 @@ pub struct Track {
     /// Mute and solo for playback; see `Model::is_track_audible` for how they combine. Not saved.
     pub mute: bool,
     pub solo: bool,
+    /// Play as mono (0 dB on L and R, or C) whatever the channel role. Not saved.
+    pub mono: bool,
     /// Draw a vertical guide at the peak index from the most recently computed statistics.
     pub show_peak_marker: bool,
 }
@@ -77,6 +79,7 @@ impl Track {
             visible: true,
             mute: false,
             solo: false,
+            mono: false,
             show_peak_marker: false,
         })
     }

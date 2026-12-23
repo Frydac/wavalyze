@@ -42,6 +42,8 @@ pub struct PlaybackConfig {
     pub pause_moves_cursor: bool,
     /// With loop off, playback started inside the selection stops at its end. Off: it plays on.
     pub stop_at_selection_end: bool,
+    /// Play every track as mono (0 dB on L and R, or C), on top of the per-track switches.
+    pub all_mono: bool,
     /// Which device to play on, and how.
     pub output: OutputConfig,
 }
@@ -118,6 +120,7 @@ impl Default for PlaybackConfig {
             follow_playhead: true,
             pause_moves_cursor: false,
             stop_at_selection_end: true,
+            all_mono: false,
             output: OutputConfig::default(),
         }
     }
@@ -149,6 +152,8 @@ pub struct TrackInput {
     pub key: u64,
     /// Whether the track is heard (the model's mute, solo and visibility rule).
     pub audible: bool,
+    /// Play as mono (0 dB on L and R, or C) whatever the role, instead of the downmix.
+    pub mono: bool,
 }
 
 /// What to play: tracks of one or more sources. `sample_rate` is the rate to open the device
@@ -206,7 +211,11 @@ pub fn build_mixer(
     let labelled_roles: Vec<Id> = labelled.iter().map(|(_, role)| *role).collect();
     let plan = StereoDownmix { mono }.plan(&roles, &labelled_roles);
     let mut wires = bind(&plan, &roles, &labelled_roles);
-    for wire in &mut wires {
+    // Every track also gets the wires of a mono track, for playing as mono.
+    let mono_roles = vec![Id::Mono; request.tracks.len()];
+    let mono_plan = StereoDownmix { mono }.plan(&mono_roles, &labelled_roles);
+    let mut mono_wires = bind(&mono_plan, &mono_roles, &labelled_roles);
+    for wire in wires.iter_mut().chain(&mut mono_wires) {
         wire.output = labelled[wire.output].0;
     }
     let mut mixer = Mixer::new(nr_outputs);
@@ -214,6 +223,8 @@ pub fn build_mixer(
         let mut source = Source::new(track.buffer.clone(), output_gains_for_input(&wires, input));
         source.offset = track.offset;
         source.audible = track.audible;
+        source.mono_outputs = output_gains_for_input(&mono_wires, input);
+        source.mono = track.mono;
         mixer.sources.push(source);
     }
     // One resampler per group and rate (a group normally has one rate: one file).
@@ -280,6 +291,13 @@ pub fn start_position(cursor: f64, region: Option<&Range<f64>>, end: f64) -> f64
     }
 }
 
+/// How a playing track sounds, see [`Playback::set_source_states`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceState {
+    pub audible: bool,
+    pub mono: bool,
+}
+
 /// Where and what to play: the transport state, owned by the model (one copy; the engine gets
 /// what it needs per play). Times in timeline seconds. Not saved.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -333,8 +351,8 @@ struct Active {
     /// stop is expected (the user paused).
     was_playing: bool,
     stop_expected: bool,
-    /// Key and audibility of each mixer source, as sent to the engine.
-    sources: Vec<(u64, bool)>,
+    /// Key and state of each mixer source, as sent to the engine.
+    sources: Vec<(u64, SourceState)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -468,25 +486,32 @@ impl Playback {
         Ok(())
     }
 
-    /// Make the playing tracks heard or silent (ramped) by their key, see [`TrackInput::key`].
-    /// Sends only changes; call once per frame.
-    pub fn set_audible(&mut self, audible: impl Fn(u64) -> bool) -> Result<()> {
+    /// Set the playing tracks' state (heard or silent, mono or downmix; ramped) by their key,
+    /// see [`TrackInput::key`]. Sends only changes; call once per frame.
+    pub fn set_source_states(&mut self, state: impl Fn(u64) -> SourceState) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             for (source, (key, sent)) in active.sources.iter_mut().enumerate() {
-                let now = audible(*key);
-                if now != *sent {
-                    // Marked sent only once queued: a full queue retries next frame.
+                let now = state(*key);
+                // Marked sent only once queued: a full queue retries next frame.
+                if now.audible != sent.audible {
                     active.engine.send(engine::Command::SetAudible {
                         source,
-                        audible: now,
+                        audible: now.audible,
                     })?;
-                    *sent = now;
+                    sent.audible = now.audible;
+                }
+                if now.mono != sent.mono {
+                    active.engine.send(engine::Command::SetMono {
+                        source,
+                        mono: now.mono,
+                    })?;
+                    sent.mono = now.mono;
                 }
             }
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = audible;
+        let _ = state;
         Ok(())
     }
 
@@ -783,7 +808,17 @@ impl Playback {
             );
             // The model chose the start (see `start_position`); play exactly there.
             let start = seconds_to_frame(start_seconds, rate);
-            active.sources = request.tracks.iter().map(|t| (t.key, t.audible)).collect();
+            active.sources = request
+                .tracks
+                .iter()
+                .map(|t| {
+                    let state = SourceState {
+                        audible: t.audible,
+                        mono: t.mono,
+                    };
+                    (t.key, state)
+                })
+                .collect();
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;

@@ -35,6 +35,12 @@ pub struct Source {
     pub audible: bool,
     /// Current audibility gain, 0..=1, moving towards `audible`.
     pub level: f32,
+    /// Output channels and gains when playing as mono (0 dB on L and R, or C), see `mono`.
+    pub mono_outputs: Vec<OutputGain>,
+    /// Play through `mono_outputs` instead of `outputs`. Changes crossfade `mono_mix`.
+    pub mono: bool,
+    /// Current share of `mono_outputs`, 0..=1, moving towards `mono`.
+    pub mono_mix: f32,
     /// Set when a [`ResampledGroup`] reads this source; the direct path then skips it.
     pub resampled: bool,
 }
@@ -48,6 +54,9 @@ impl Source {
             gain: 1.0,
             audible: true,
             level: 1.0,
+            mono_outputs: Vec::new(),
+            mono: false,
+            mono_mix: 0.0,
             resampled: false,
         }
     }
@@ -135,10 +144,19 @@ impl Mixer {
         }
     }
 
-    /// Start every source at its audibility, without a ramp (for a new mixer).
+    /// Play a source as mono or through its downmix wires, crossfaded like
+    /// [`Self::set_audible`]. Out of range indices are ignored.
+    pub fn set_mono(&mut self, source_ix: usize, mono: bool) {
+        if let Some(source) = self.sources.get_mut(source_ix) {
+            source.mono = mono;
+        }
+    }
+
+    /// Start every source at its audibility and mono state, without a ramp (for a new mixer).
     pub fn settle_levels(&mut self) {
         for source in &mut self.sources {
             source.level = if source.audible { 1.0 } else { 0.0 };
+            source.mono_mix = if source.mono { 1.0 } else { 0.0 };
         }
     }
 
@@ -179,7 +197,7 @@ impl Mixer {
                 BufferE::F32(b) => add_direct(
                     &b.data,
                     b.bit_depth,
-                    &source.outputs,
+                    source,
                     &mut levels,
                     first_local,
                     nr_frames,
@@ -189,7 +207,7 @@ impl Mixer {
                 BufferE::I32(b) => add_direct(
                     &b.data,
                     b.bit_depth,
-                    &source.outputs,
+                    source,
                     &mut levels,
                     first_local,
                     nr_frames,
@@ -199,7 +217,7 @@ impl Mixer {
                 BufferE::I16(b) => add_direct(
                     &b.data,
                     b.bit_depth,
-                    &source.outputs,
+                    source,
                     &mut levels,
                     first_local,
                     nr_frames,
@@ -207,7 +225,7 @@ impl Mixer {
                     out,
                 ),
             }
-            source.level = levels.level;
+            levels.store(source);
         }
 
         for group_ix in 0..self.groups.len() {
@@ -223,15 +241,11 @@ impl Mixer {
                 let mut levels = Levels::new(source, self.master_gain, ramp_step);
                 let samples = &self.group_scratch[m * stride..m * stride + nr_frames];
                 for (frame, value) in samples.iter().enumerate() {
-                    let value = value * levels.next_gain();
+                    let (gain, mix) = levels.next();
                     let out_frame = &mut out[frame * nr_outputs..(frame + 1) * nr_outputs];
-                    for output in &source.outputs {
-                        if let Some(sample) = out_frame.get_mut(output.output) {
-                            *sample += value * output.gain;
-                        }
-                    }
+                    add_frame(out_frame, value * gain, source, mix);
                 }
-                source.level = levels.level;
+                levels.store(source);
             }
         }
     }
@@ -242,10 +256,13 @@ fn is_silent(source: &Source) -> bool {
     !source.audible && source.level == 0.0
 }
 
-/// A source's gain per frame while its level ramps towards its audibility.
+/// A source's gain and mono share per frame, while they ramp towards its audibility and mono
+/// state.
 struct Levels {
     level: f32,
     target: f32,
+    mix: f32,
+    mix_target: f32,
     step: f32,
     gain: f32,
 }
@@ -255,20 +272,49 @@ impl Levels {
         Self {
             level: source.level,
             target: if source.audible { 1.0 } else { 0.0 },
+            mix: source.mono_mix,
+            mix_target: if source.mono { 1.0 } else { 0.0 },
             step,
             gain: source.gain * master_gain,
         }
     }
 
-    fn next_gain(&mut self) -> f32 {
-        if self.level != self.target {
-            self.level = if self.level < self.target {
-                (self.level + self.step).min(self.target)
-            } else {
-                (self.level - self.step).max(self.target)
-            };
+    /// The gain and mono share of the next frame.
+    fn next(&mut self) -> (f32, f32) {
+        self.level = ramp(self.level, self.target, self.step);
+        self.mix = ramp(self.mix, self.mix_target, self.step);
+        (self.gain * self.level, self.mix)
+    }
+
+    fn store(&self, source: &mut Source) {
+        source.level = self.level;
+        source.mono_mix = self.mix;
+    }
+}
+
+fn ramp(value: f32, target: f32, step: f32) -> f32 {
+    if value < target {
+        (value + step).min(target)
+    } else {
+        (value - step).max(target)
+    }
+}
+
+/// Add one sample of a source to an output frame: through its downmix wires, its mono wires,
+/// or a crossfade (`mix` is the mono share).
+fn add_frame(out_frame: &mut [f32], value: f32, source: &Source, mix: f32) {
+    let mut add = |outputs: &[OutputGain], value: f32| {
+        for output in outputs {
+            if let Some(sample) = out_frame.get_mut(output.output) {
+                *sample += value * output.gain;
+            }
         }
-        self.gain * self.level
+    };
+    if mix < 1.0 {
+        add(&source.outputs, value * (1.0 - mix));
+    }
+    if mix > 0.0 {
+        add(&source.mono_outputs, value * mix);
     }
 }
 
@@ -276,7 +322,7 @@ impl Levels {
 fn add_direct<T: Sample>(
     data: &[T],
     bit_depth: u16,
-    outputs: &[OutputGain],
+    source: &Source,
     levels: &mut Levels,
     first_local: Ix,
     nr_frames: usize,
@@ -284,19 +330,15 @@ fn add_direct<T: Sample>(
     out: &mut [f32],
 ) {
     for frame in 0..nr_frames {
-        // Every frame advances the ramp, also outside the buffer.
-        let gain = levels.next_gain();
+        // Every frame advances the ramps, also outside the buffer.
+        let (gain, mix) = levels.next();
         let local = first_local + frame as Ix;
         if local < 0 || local >= data.len() as Ix {
             continue;
         }
         let value = data[local as usize].to_norm(bit_depth) as f32 * gain;
         let out_frame = &mut out[frame * nr_outputs..(frame + 1) * nr_outputs];
-        for output in outputs {
-            if let Some(sample) = out_frame.get_mut(output.output) {
-                *sample += value * output.gain;
-            }
-        }
+        add_frame(out_frame, value, source, mix);
     }
 }
 

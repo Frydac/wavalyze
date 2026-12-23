@@ -13,6 +13,7 @@ fn track(data: &[f32], role: Option<Id>) -> TrackInput {
         group: 0,
         key: 0,
         audible: true,
+        mono: false,
     }
 }
 
@@ -95,6 +96,27 @@ fn the_downmix_plays_on_the_outputs_labelled_l_and_r_and_c_for_mono() {
 }
 
 #[test]
+fn tracks_played_as_mono_ignore_their_role() {
+    let mut tracks = vec![
+        track(&[0.125], Some(Id::Left)),
+        track(&[0.25], Some(Id::LFE)),
+        track(&[0.5], Some(Id::Center)),
+    ];
+    tracks[1].mono = true;
+    tracks[2].mono = true;
+    let request = PlayRequest {
+        sample_rate: 48_000,
+        tracks,
+    };
+    let roles = [Some(Id::Left), Some(Id::Right), Some(Id::Center)];
+    // LFE and C at 0 dB on L and R, L on its side.
+    let mut mixer = build_mixer(&request, &roles, MonoTarget::LeftRight, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.875, 0.75, 0.0]);
+    let mut mixer = build_mixer(&request, &roles, MonoTarget::CenterWhenAvailable, 48_000).unwrap();
+    assert_eq!(render(&mut mixer, 1), vec![0.125, 0.0, 0.75]);
+}
+
+#[test]
 fn roles_are_resolved_per_group() {
     // Two role-less stereo files: each plays L/R. One group of four would play as mono.
     let mut tracks = vec![
@@ -147,6 +169,7 @@ fn tracks_at_other_rates_are_resampled_per_group() {
         group: 1,
         key: 1,
         audible: true,
+        mono: false,
     };
     let request = PlayRequest {
         sample_rate: 48_000,

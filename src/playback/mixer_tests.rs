@@ -131,6 +131,25 @@ fn audibility_changes_ramp() {
 }
 
 #[test]
+fn mono_crossfades_between_the_downmix_and_the_mono_wires() {
+    let mut mixer = Mixer::new(2);
+    let mut source = Source::new(f32_buffer(&[1.0; 8]), vec![out_gain(0, 0.5)]);
+    source.mono_outputs = vec![out_gain(0, 1.0), out_gain(1, 1.0)];
+    mixer.sources.push(source);
+    mixer.set_ramp_frames(2);
+    assert_eq!(render(&mut mixer, 0, 1), vec![0.5, 0.0]);
+    mixer.set_mono(0, true);
+    assert_eq!(
+        render(&mut mixer, 1, 3),
+        vec![0.75, 0.5, 1.0, 1.0, 1.0, 1.0]
+    );
+    // A new mixer starts in its mono state.
+    mixer.set_mono(0, false);
+    mixer.settle_levels();
+    assert_eq!(render(&mut mixer, 0, 1), vec![0.5, 0.0]);
+}
+
+#[test]
 fn outputs_beyond_the_mixer_are_ignored() {
     let mut mixer = Mixer::new(1);
     mixer.sources.push(Source::new(

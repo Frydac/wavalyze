@@ -27,10 +27,11 @@ pub enum ShortcutAction {
     ToggleMute,
     ToggleSolo,
     ClearSolos,
+    ToggleAllMono,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -46,6 +47,7 @@ impl ShortcutAction {
         Self::ToggleMute,
         Self::ToggleSolo,
         Self::ClearSolos,
+        Self::ToggleAllMono,
     ];
 
     pub fn label(self) -> &'static str {
@@ -65,6 +67,7 @@ impl ShortcutAction {
             Self::ToggleMute => "Mute Selected Tracks",
             Self::ToggleSolo => "Solo Selected Tracks",
             Self::ClearSolos => "Clear All Solos",
+            Self::ToggleAllMono => "Play All As Mono On/Off",
         }
     }
 }
@@ -309,6 +312,9 @@ impl ShortcutConfig {
             (ShortcutAction::ClearSolos, scope) => ShortcutBinding::new(action, "S")
                 .with_scope(scope)
                 .with_alt(),
+            (ShortcutAction::ToggleAllMono, scope) => ShortcutBinding::new(action, "M")
+                .with_scope(scope)
+                .with_alt(),
         }
     }
 
@@ -475,6 +481,7 @@ fn dispatch_scoped_shortcuts(
                     ShortcutAction::ToggleMute => actions.push(Action::ToggleMuteSelected),
                     ShortcutAction::ToggleSolo => actions.push(Action::ToggleSoloSelected),
                     ShortcutAction::ClearSolos => actions.push(Action::ClearSolos),
+                    ShortcutAction::ToggleAllMono => actions.push(Action::ToggleAllMono),
                 }
             }
         }
@@ -952,6 +959,10 @@ mod tests {
         assert!(matches!(
             actions_for(Key::S, Modifiers::NONE).as_slice(),
             [Action::ZoomToSelection]
+        ));
+        assert!(matches!(
+            actions_for(Key::M, Modifiers::ALT).as_slice(),
+            [Action::ToggleAllMono]
         ));
     }
 }

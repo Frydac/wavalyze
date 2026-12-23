@@ -41,6 +41,11 @@ pub enum Command {
         source: usize,
         audible: bool,
     },
+    /// Play a mixer source as mono or through its downmix, crossfaded over the fade length.
+    SetMono {
+        source: usize,
+        mono: bool,
+    },
 }
 
 /// A part of the timeline, `start..end` in frames.
@@ -390,6 +395,7 @@ impl Callback {
                 self.mixer.set_ramp_frames(frames);
             }
             Command::SetAudible { source, audible } => self.mixer.set_audible(source, audible),
+            Command::SetMono { source, mono } => self.mixer.set_mono(source, mono),
             Command::SetMasterGain(gain) => {
                 self.master_gain_target = gain;
                 if self.playing {

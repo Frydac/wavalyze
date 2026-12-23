@@ -248,6 +248,14 @@ pub enum Action {
     ToggleSoloSelected,
     /// Turn every solo off.
     ClearSolos,
+    /// Toggle "play as mono" of a track, of all tracks of its file, or of all tracks.
+    ToggleMono {
+        track_id: TrackId,
+        whole_file: bool,
+        all: bool,
+    },
+    /// Toggle the global "play everything as mono" switch (saved).
+    ToggleAllMono,
     /// Gain on all playback outputs, in dB.
     SetMasterGain(f32),
     /// Clear the held peak (and the clip light).
@@ -492,6 +500,16 @@ impl Action {
             Action::ResetPeak => model.playback.reset_peak(),
             Action::ToggleMuteSelected => model.toggle_selected(|track| &mut track.mute),
             Action::ToggleSoloSelected => model.toggle_selected(|track| &mut track.solo),
+            Action::ToggleMono {
+                track_id,
+                whole_file,
+                all,
+            } => model.toggle_mono(track_id, whole_file, all),
+            Action::ToggleAllMono => {
+                let playback = &mut model.user_config.playback;
+                playback.all_mono = !playback.all_mono;
+                model.user_config.save_to_storage();
+            }
             Action::ClearSolos => {
                 for track in model.tracks.tracks.values_mut() {
                     track.solo = false;

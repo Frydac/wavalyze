@@ -46,6 +46,17 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     {
         model.actions.push(Action::ClearLoop);
     }
+    ui.separator();
+    if ui
+        .selectable_label(model.user_config.playback.all_mono, "Mono")
+        .on_hover_text(
+            "Play every track as mono: 0 dB on L and R (or C), ignoring channel roles (Alt+M). \
+             Off: each track's own ◎ switch decides.",
+        )
+        .clicked()
+    {
+        model.actions.push(Action::ToggleAllMono);
+    }
 
     let (seconds, what) = match model.playhead() {
         Some(playhead) => (playhead, "Playhead"),
