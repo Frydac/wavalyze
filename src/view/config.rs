@@ -251,7 +251,10 @@ pub fn log_level_combo(ui: &mut egui::Ui, level: &mut crate::log::LogLevel) {
 }
 
 pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
-    use crate::playback::{PlaybackConfig, downmix::MonoTarget};
+    use crate::playback::{
+        PlaybackConfig,
+        downmix::{LfeDownmix, MonoTarget},
+    };
     section(ui, "Playback", |ui| {
         let playback = &mut config.playback;
         grid("playback_settings_grid", 2).show(ui, |ui| {
@@ -280,6 +283,23 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                         ui.selectable_value(&mut playback.mono, target, label(target));
                     }
                 });
+            ui.end_row();
+
+            ui.label("LFE in the downmix")
+                .on_hover_text("LFE (and LFE2) channels in the stereo downmix.");
+            let label = |lfe: LfeDownmix| match lfe {
+                LfeDownmix::MinusThreeDb => "-3 dB to L and R",
+                LfeDownmix::LeftOut => "Left out",
+            };
+            egui::ComboBox::from_id_salt("playback_lfe")
+                .selected_text(label(playback.lfe))
+                .show_ui(ui, |ui| {
+                    for lfe in [LfeDownmix::MinusThreeDb, LfeDownmix::LeftOut] {
+                        ui.selectable_value(&mut playback.lfe, lfe, label(lfe));
+                    }
+                })
+                .response
+                .on_hover_text("With both LFE and LFE2: LFE to L and LFE2 to R, each -3 dB.");
             ui.end_row();
 
             ui.label("View");

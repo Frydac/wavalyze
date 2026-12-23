@@ -82,11 +82,21 @@ pub enum MonoTarget {
     CenterWhenAvailable,
 }
 
+/// What the stereo downmix does with LFE channels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LfeDownmix {
+    /// -3 dB to L and R; with both LFE and LFE2, LFE to L and LFE2 to R.
+    #[default]
+    MinusThreeDb,
+    /// Not heard.
+    LeftOut,
+}
+
 /// Default downmix to L and R, with ITU-style gains:
 /// - front left/right (L, R, LC, RC, Lw, Rw): 0 dB to their side;
 /// - centre channels (C, Cs, and centred heights/bottoms): -3 dB to L and R;
 /// - surrounds, backs, heights and bottoms: -3 dB to their side;
-/// - LFE: dropped;
+/// - LFE: see [`LfeDownmix`];
 /// - Mono: see [`MonoTarget`].
 ///
 /// Only the L, R (and for mono, C) outputs are used, whatever else the output has.
@@ -94,12 +104,23 @@ pub enum MonoTarget {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StereoDownmix {
     pub mono: MonoTarget,
+    pub lfe: LfeDownmix,
+}
+
+impl From<MonoTarget> for StereoDownmix {
+    fn from(mono: MonoTarget) -> Self {
+        Self {
+            mono,
+            lfe: LfeDownmix::default(),
+        }
+    }
 }
 
 impl DownmixEngine for StereoDownmix {
     fn plan(&self, inputs: &[Id], outputs: &[Id]) -> DownmixPlan {
         let mono_on_center =
             self.mono == MonoTarget::CenterWhenAvailable && outputs.contains(&Id::Center);
+        let lfe_pair = inputs.contains(&Id::LFE) && inputs.contains(&Id::LFE2);
         let mut wires = Vec::new();
         let mut seen = Vec::new();
         for &from in inputs {
@@ -108,7 +129,19 @@ impl DownmixEngine for StereoDownmix {
                 continue;
             }
             seen.push(from);
-            match stereo_target(from) {
+            let target = match (stereo_target(from), self.lfe) {
+                (StereoTarget::Lfe, LfeDownmix::LeftOut) => StereoTarget::Dropped,
+                (StereoTarget::Lfe, LfeDownmix::MinusThreeDb) if lfe_pair => {
+                    if from == Id::LFE {
+                        StereoTarget::Left(MINUS_3_DB)
+                    } else {
+                        StereoTarget::Right(MINUS_3_DB)
+                    }
+                }
+                (StereoTarget::Lfe, LfeDownmix::MinusThreeDb) => StereoTarget::Both(MINUS_3_DB),
+                (target, _) => target,
+            };
+            match target {
                 StereoTarget::Left(gain) => wires.push(RoleWire::new(from, Id::Left, gain)),
                 StereoTarget::Right(gain) => wires.push(RoleWire::new(from, Id::Right, gain)),
                 StereoTarget::Both(gain) => {
@@ -122,7 +155,7 @@ impl DownmixEngine for StereoDownmix {
                     wires.push(RoleWire::new(from, Id::Left, 1.0));
                     wires.push(RoleWire::new(from, Id::Right, 1.0));
                 }
-                StereoTarget::Dropped => {}
+                StereoTarget::Dropped | StereoTarget::Lfe => {}
             }
         }
         DownmixPlan { wires }
@@ -135,11 +168,13 @@ enum StereoTarget {
     Right(f32),
     Both(f32),
     Mono,
+    /// Depends on [`LfeDownmix`] and on whether LFE2 is present.
+    Lfe,
     Dropped,
 }
 
 fn stereo_target(id: Id) -> StereoTarget {
-    use StereoTarget::{Both, Dropped, Left, Mono, Right};
+    use StereoTarget::{Both, Left, Lfe, Mono, Right};
     // Exhaustive on purpose: a new channel id must get an explicit place in the downmix.
     match id {
         Id::Left | Id::LeftCenter | Id::LeftWide => Left(1.0),
@@ -167,7 +202,7 @@ fn stereo_target(id: Id) -> StereoTarget {
         | Id::HeightCenterSurround
         | Id::BottomCenter => Both(MINUS_3_DB),
         Id::Mono => Mono,
-        Id::LFE | Id::LFE2 => Dropped,
+        Id::LFE | Id::LFE2 => Lfe,
     }
 }
 

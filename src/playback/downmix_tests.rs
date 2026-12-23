@@ -30,7 +30,7 @@ fn stereo_plan_passes_stereo_through() {
 }
 
 #[test]
-fn five_one_plan_uses_itu_gains_and_drops_lfe() {
+fn five_one_plan_uses_itu_gains_and_lfe_at_minus_3_db() {
     assert_eq!(
         stereo_plan(&FIVE_ONE).wires,
         vec![
@@ -38,9 +38,30 @@ fn five_one_plan_uses_itu_gains_and_drops_lfe() {
             rw(Right, Right, 1.0),
             rw(Center, Left, M3),
             rw(Center, Right, M3),
+            rw(LFE, Left, M3),
+            rw(LFE, Right, M3),
             rw(LeftSurround, Left, M3),
             rw(RightSurround, Right, M3),
         ]
+    );
+}
+
+#[test]
+fn lfe_can_be_left_out_and_lfe2_takes_the_right_side() {
+    let left_out = StereoDownmix {
+        lfe: LfeDownmix::LeftOut,
+        ..Default::default()
+    };
+    let plan = left_out.plan(&[LFE, LFE2], &STEREO_OUTPUTS);
+    assert!(plan.wires.is_empty());
+    assert_eq!(
+        stereo_plan(&[LFE, LFE2]).wires,
+        vec![rw(LFE, Left, M3), rw(LFE2, Right, M3)]
+    );
+    // LFE2 alone (no LFE): both sides.
+    assert_eq!(
+        stereo_plan(&[LFE2]).wires,
+        vec![rw(LFE2, Left, M3), rw(LFE2, Right, M3)]
     );
 }
 
@@ -67,7 +88,7 @@ fn seven_one_four_plan_folds_heights_into_their_side() {
         HeightRightBack,
     ];
     let plan = stereo_plan(&roles);
-    assert_eq!(plan.wires_from(LFE).count(), 0);
+    assert_eq!(plan.wires_from(LFE).count(), 2);
     for (from, to) in [
         (LeftBack, Left),
         (RightBack, Right),
@@ -91,9 +112,7 @@ fn mono_plays_on_left_and_right_by_default_even_with_a_centre_output() {
 
 #[test]
 fn mono_plays_on_centre_when_configured_and_available() {
-    let engine = StereoDownmix {
-        mono: MonoTarget::CenterWhenAvailable,
-    };
+    let engine = StereoDownmix::from(MonoTarget::CenterWhenAvailable);
     assert_eq!(
         engine.plan(&[Mono], &FIVE_ONE).wires,
         vec![rw(Mono, Center, 1.0)]
@@ -133,6 +152,8 @@ fn bind_maps_roles_to_input_and_output_indices() {
             w(1, 1, 1.0),
             w(2, 0, M3),
             w(2, 1, M3),
+            w(3, 0, M3),
+            w(3, 1, M3),
             w(4, 0, M3),
             w(5, 1, M3),
         ]
@@ -160,9 +181,7 @@ fn bind_wires_every_input_with_a_role() {
 
 #[test]
 fn bind_drops_wires_to_missing_outputs() {
-    let engine = StereoDownmix {
-        mono: MonoTarget::CenterWhenAvailable,
-    };
+    let engine = StereoDownmix::from(MonoTarget::CenterWhenAvailable);
     let plan = engine.plan(&[Mono], &FIVE_ONE);
     assert_eq!(bind(&plan, &[Mono], &STEREO_OUTPUTS), vec![]);
 }

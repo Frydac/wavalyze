@@ -182,7 +182,7 @@ fn five_one_downmix_end_to_end() {
     }
     let out = render(&mut mixer, 0, 1);
     let m3 = crate::playback::downmix::MINUS_3_DB;
-    let expected = [0.1 + m3 * (0.3 + 0.4), 0.2 + m3 * (0.3 + 0.5)];
+    let expected = [0.1 + m3 * (0.3 + 0.9 + 0.4), 0.2 + m3 * (0.3 + 0.9 + 0.5)];
     for (got, want) in out.iter().zip(expected) {
         assert!((got - want).abs() < 1e-6, "{out:?} vs {expected:?}");
     }

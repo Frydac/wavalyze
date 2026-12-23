@@ -224,11 +224,23 @@ impl Model {
         {
             tracing::warn!("Playback: {e:#}");
         }
-        if self.playback.close_if_stopped()
-            || !self
-                .playback
-                .output_differs(&self.user_config.playback.output)
+        if self.playback.close_if_stopped() {
+            return;
+        }
+        if !self
+            .playback
+            .output_differs(&self.user_config.playback.output)
         {
+            // The downmix settings changed while playing: play on with a new mixer.
+            let downmix = self.user_config.playback.downmix();
+            if self.playback.downmix_differs(downmix)
+                && let Some(position) = self.playhead()
+            {
+                tracing::info!("Downmix settings changed: playing on with {downmix:?}");
+                if let Err(e) = self.play_from(position) {
+                    tracing::warn!("Playback with the new downmix: {e:#}");
+                }
+            }
             return;
         }
         let resume_at = self

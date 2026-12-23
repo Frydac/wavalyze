@@ -22,7 +22,7 @@ use std::{ops::Range, sync::Arc};
 use anyhow::Result;
 
 use self::{
-    downmix::{DownmixEngine, MonoTarget, StereoDownmix, bind, resolve_roles},
+    downmix::{DownmixEngine, LfeDownmix, MonoTarget, StereoDownmix, bind, resolve_roles},
     mixer::{Mixer, Source, output_gains_for_input},
 };
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
@@ -35,6 +35,8 @@ pub struct PlaybackConfig {
     pub fade_ms: f32,
     /// Where mono tracks (and tracks without a role) play.
     pub mono: MonoTarget,
+    /// What the stereo downmix does with LFE.
+    pub lfe: LfeDownmix,
     /// Page the view along when the playhead leaves it.
     pub follow_playhead: bool,
     /// Pause moves the play cursor to where playback stopped, so play resumes there. Off (the
@@ -112,6 +114,16 @@ impl OutputRate {
     }
 }
 
+impl PlaybackConfig {
+    /// The stereo downmix these settings ask for.
+    pub fn downmix(&self) -> StereoDownmix {
+        StereoDownmix {
+            mono: self.mono,
+            lfe: self.lfe,
+        }
+    }
+}
+
 impl Default for PlaybackConfig {
     fn default() -> Self {
         Self {
@@ -121,6 +133,7 @@ impl Default for PlaybackConfig {
             pause_moves_cursor: false,
             stop_at_selection_end: true,
             all_mono: false,
+            lfe: LfeDownmix::default(),
             output: OutputConfig::default(),
         }
     }
@@ -183,9 +196,10 @@ impl PlayRequest {
 pub fn build_mixer(
     request: &PlayRequest,
     output_roles: &[Option<Id>],
-    mono: MonoTarget,
+    downmix: impl Into<StereoDownmix>,
     device_rate: u32,
 ) -> Result<Mixer> {
+    let downmix = downmix.into();
     let nr_outputs = output_roles.len();
     let mut roles = vec![Id::Mono; request.tracks.len()];
     let mut groups: Vec<usize> = request.tracks.iter().map(|t| t.group).collect();
@@ -209,11 +223,11 @@ pub fn build_mixer(
         .filter_map(|(output, role)| Some((output, (*role)?)))
         .collect();
     let labelled_roles: Vec<Id> = labelled.iter().map(|(_, role)| *role).collect();
-    let plan = StereoDownmix { mono }.plan(&roles, &labelled_roles);
+    let plan = downmix.plan(&roles, &labelled_roles);
     let mut wires = bind(&plan, &roles, &labelled_roles);
     // Every track also gets the wires of a mono track, for playing as mono.
     let mono_roles = vec![Id::Mono; request.tracks.len()];
-    let mono_plan = StereoDownmix { mono }.plan(&mono_roles, &labelled_roles);
+    let mono_plan = downmix.plan(&mono_roles, &labelled_roles);
     let mut mono_wires = bind(&mono_plan, &mono_roles, &labelled_roles);
     for wire in wires.iter_mut().chain(&mut mono_wires) {
         wire.output = labelled[wire.output].0;
@@ -353,6 +367,8 @@ struct Active {
     stop_expected: bool,
     /// Key and state of each mixer source, as sent to the engine.
     sources: Vec<(u64, SourceState)>,
+    /// The downmix the mixer was built with.
+    downmix: StereoDownmix,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -571,6 +587,17 @@ impl Playback {
         return None;
     }
 
+    /// Whether a stream plays with another downmix than `downmix`.
+    pub fn downmix_differs(&self, downmix: StereoDownmix) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.active.as_ref().is_some_and(|a| a.downmix != downmix);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = downmix;
+            false
+        }
+    }
+
     /// Whether a stream is open with other output settings than `output`. Labels only matter
     /// for playback (they route it), not for the test signal.
     pub fn output_differs(&self, output: &OutputConfig) -> bool {
@@ -777,6 +804,7 @@ impl Playback {
                     was_playing: false,
                     stop_expected: false,
                     sources: Vec::new(),
+                    downmix: StereoDownmix::default(),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -786,10 +814,11 @@ impl Playback {
                     self.master_gain_db,
                 )))?;
             let (output_roles, _) = config.output.output_roles(active.stream.nr_outputs);
+            active.downmix = config.downmix();
             let mixer = build_mixer(
                 &request,
                 &output_roles,
-                config.mono,
+                active.downmix,
                 active.stream.sample_rate,
             )?;
             let fade_frames = config.fade_frames(active.stream.sample_rate);
