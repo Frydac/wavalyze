@@ -222,6 +222,18 @@ pub enum Action {
     SetTestOutput(Option<usize>),
     /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
+    /// Toggle mute of a track, or of all tracks of its file; `unmute_all` unmutes every track.
+    ToggleMute {
+        track_id: TrackId,
+        whole_file: bool,
+        unmute_all: bool,
+    },
+    /// Toggle solo of a track, or of all tracks of its file; `exclusive` solos only these.
+    ToggleSolo {
+        track_id: TrackId,
+        whole_file: bool,
+        exclusive: bool,
+    },
     /// Set the play cursor (timeline seconds), where the next play starts.
     SetPlayCursor(f64),
     /// Loop on or off: repeats the loop region, or everything without one.
@@ -450,6 +462,16 @@ impl Action {
                     tracing::warn!("Test signal: {e:#}");
                 }
             }
+            Action::ToggleMute {
+                track_id,
+                whole_file,
+                unmute_all,
+            } => model.toggle_mute(track_id, whole_file, unmute_all),
+            Action::ToggleSolo {
+                track_id,
+                whole_file,
+                exclusive,
+            } => model.toggle_solo(track_id, whole_file, exclusive),
             Action::TogglePlayback => {
                 // Logged, not returned, for the same reason as the test signal.
                 if let Err(e) = model.toggle_playback() {

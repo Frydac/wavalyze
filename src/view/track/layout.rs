@@ -38,7 +38,11 @@ impl TrackColumns {
 pub(super) struct TrackLayout {
     pub track: egui::Rect,
     pub columns: TrackColumns,
+    /// Top line of the track panel (the column left of the value overview and rulers), beside
+    /// the waveform header: mute and solo.
     pub sidebar_header_controls: egui::Rect,
+    /// First line of the sidebar body, left of the rulers (offset controls).
+    pub offset_controls: egui::Rect,
     /// Ruler-aligned header slot shared by the reset and auto-fit Y buttons.
     pub y_zoom_controls: Option<egui::Rect>,
     pub stats_viewport: egui::Rect,
@@ -92,8 +96,11 @@ impl TrackLayout {
             })
             .filter(|rect| rect.is_positive());
 
+        let offset_bottom = sidebar_body.top() + HEADER_HEIGHT.min(sidebar_body.height());
+        let offset_controls =
+            egui::Rect::from_min_max(sidebar_body.min, egui::pos2(ruler_cursor_x, offset_bottom));
         let stats_viewport = egui::Rect::from_min_max(
-            sidebar_body.min,
+            egui::pos2(sidebar_body.left(), offset_bottom),
             egui::pos2(ruler_cursor_x, sidebar_body.bottom()),
         );
 
@@ -104,12 +111,11 @@ impl TrackLayout {
                 egui::pos2(ruler.right(), sidebar_header.bottom()),
             )
         });
-        let controls_right = y_zoom_controls
-            .map(|rect| rect.left())
-            .unwrap_or(sidebar_header.right());
+        // The track panel: the column left of the value overview and rulers, over the whole
+        // track height. Its top line holds the track controls.
         let sidebar_header_controls = egui::Rect::from_min_max(
             sidebar_header.min,
-            egui::pos2(controls_right, sidebar_header.bottom()),
+            egui::pos2(ruler_cursor_x, sidebar_header.bottom()),
         );
 
         let waveform_header = egui::Rect::from_min_max(
@@ -131,6 +137,7 @@ impl TrackLayout {
             track,
             columns,
             sidebar_header_controls,
+            offset_controls,
             y_zoom_controls,
             stats_viewport,
             value_overview,
@@ -210,7 +217,7 @@ mod tests {
         assert_eq!(layout.y_zoom_controls.unwrap().width(), RULER_SLOT_WIDTH);
         assert_eq!(
             layout.sidebar_header_controls.right(),
-            layout.y_zoom_controls.unwrap().left()
+            layout.stats_viewport.right()
         );
     }
 
@@ -276,7 +283,10 @@ mod tests {
 
             assert_eq!(layout.waveform_header.height(), HEADER_HEIGHT);
             assert_eq!(layout.waveform_canvas.height(), body_height);
-            assert_eq!(layout.stats_viewport.height(), body_height);
+            assert_eq!(
+                layout.offset_controls.height() + layout.stats_viewport.height(),
+                body_height
+            );
             assert_eq!(layout.amplitude_ruler.unwrap().height(), body_height);
             assert_eq!(layout.db_ruler.unwrap().height(), body_height);
             assert_eq!(
@@ -294,7 +304,13 @@ mod tests {
         assert_eq!(layout.sidebar_header_controls.top(), layout.track.top());
         assert_eq!(layout.sidebar_header_controls.bottom(), body_top);
         assert_eq!(layout.y_zoom_controls.unwrap().bottom(), body_top);
-        assert_eq!(layout.stats_viewport.top(), body_top);
+        assert_eq!(layout.offset_controls.top(), body_top);
+        assert_eq!(layout.offset_controls.height(), HEADER_HEIGHT);
+        assert_eq!(layout.stats_viewport.top(), layout.offset_controls.bottom());
+        assert_eq!(
+            layout.offset_controls.right(),
+            layout.stats_viewport.right()
+        );
         assert_eq!(layout.amplitude_ruler.unwrap().top(), body_top);
         assert_eq!(layout.db_ruler.unwrap().top(), body_top);
         assert_eq!(layout.waveform_header.bottom(), body_top);
@@ -310,10 +326,7 @@ mod tests {
         assert!(layout.db_ruler.is_none());
         assert_eq!(layout.stats_viewport.width(), 0.0);
         assert_eq!(layout.y_zoom_controls.unwrap().width(), 50.0);
-        assert_eq!(
-            layout.sidebar_header_controls.right(),
-            layout.y_zoom_controls.unwrap().left()
-        );
+        assert_eq!(layout.sidebar_header_controls.width(), 0.0);
     }
 
     #[test]

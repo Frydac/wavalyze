@@ -13,7 +13,7 @@ use std::sync::{
 use super::mixer::Mixer;
 use crate::audio::sample::Ix;
 
-const COMMAND_CAPACITY: usize = 64;
+const COMMAND_CAPACITY: usize = 256;
 const GARBAGE_CAPACITY: usize = 16;
 /// Master gain changes ramp over this many frames, to avoid zipper noise.
 const GAIN_RAMP_FRAMES: u32 = 512;
@@ -36,6 +36,11 @@ pub enum Command {
     },
     /// Linear gain on all outputs, ramped.
     SetMasterGain(f32),
+    /// Make a mixer source heard or silent, ramped over the fade length.
+    SetAudible {
+        source: usize,
+        audible: bool,
+    },
 }
 
 /// A part of the timeline, `start..end` in frames.
@@ -373,12 +378,18 @@ impl Callback {
             Command::SetMixer(mut mixer) => {
                 // Keep the output layout of the stream.
                 mixer.nr_outputs = self.mixer.nr_outputs;
+                mixer.set_ramp_frames(self.fade_frames);
+                mixer.settle_levels();
                 self.end = mixer.end();
                 let old = std::mem::replace(&mut self.mixer, mixer);
                 // If the UI has not collected garbage for a while, free here as a last resort.
                 let _ = self.garbage.push(old);
             }
-            Command::SetFadeFrames(frames) => self.fade_frames = frames,
+            Command::SetFadeFrames(frames) => {
+                self.fade_frames = frames;
+                self.mixer.set_ramp_frames(frames);
+            }
+            Command::SetAudible { source, audible } => self.mixer.set_audible(source, audible),
             Command::SetMasterGain(gain) => {
                 self.master_gain_target = gain;
                 if self.playing {

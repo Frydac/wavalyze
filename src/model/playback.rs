@@ -2,12 +2,120 @@
 
 use anyhow::Result;
 
+use slotmap::{Key, KeyData};
+
 use crate::{
-    model::{Model, selection_info::SelectionInfoE},
+    model::{Model, selection_info::SelectionInfoE, track::TrackId},
     playback::{PlayRequest, TrackInput, start_position},
 };
 
+/// Whether a track is heard. Hidden tracks never are. When any visible track is soloed, the
+/// soloed ones are, also when muted (solo wins, as in Bitwig); otherwise the unmuted ones.
+pub fn is_heard(visible: bool, mute: bool, solo: bool, any_visible_solo: bool) -> bool {
+    visible && if any_visible_solo { solo } else { !mute }
+}
+
+/// The playback key of a track, see `TrackInput::key`.
+fn track_key(id: TrackId) -> u64 {
+    id.data().as_ffi()
+}
+
+fn key_track(key: u64) -> TrackId {
+    KeyData::from_ffi(key).into()
+}
+
 impl Model {
+    fn any_visible_solo(&self) -> bool {
+        self.tracks
+            .tracks
+            .values()
+            .any(|track| track.visible && track.solo)
+    }
+
+    /// Whether the track is heard when playing, see [`is_heard`].
+    pub fn is_track_audible(&self, track_id: TrackId) -> bool {
+        let any_solo = self.any_visible_solo();
+        self.tracks
+            .get_track(track_id)
+            .is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo))
+    }
+
+    /// The track, or with `whole_file` all tracks of its file (a track without a file alone).
+    fn mute_solo_targets(&self, track_id: TrackId, whole_file: bool) -> Vec<TrackId> {
+        let file = whole_file
+            .then(|| self.get_file_channel_for_track(track_id))
+            .flatten();
+        match file {
+            Some((file, _)) => file
+                .channels
+                .values()
+                .filter_map(|channel| self.find_track_id_for_buffer(channel.buffer_id))
+                .collect(),
+            None => vec![track_id],
+        }
+    }
+
+    /// Toggle mute of the track (or, with `whole_file`, of all tracks of its file, to the
+    /// opposite of this track's state). `unmute_all` unmutes every track instead.
+    pub fn toggle_mute(&mut self, track_id: TrackId, whole_file: bool, unmute_all: bool) {
+        if unmute_all {
+            for track in self.tracks.tracks.values_mut() {
+                track.mute = false;
+            }
+            return;
+        }
+        let Some(mute) = self.tracks.get_track(track_id).map(|t| !t.mute) else {
+            return;
+        };
+        for id in self.mute_solo_targets(track_id, whole_file) {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                track.mute = mute;
+            }
+        }
+    }
+
+    /// Toggle solo like [`Self::toggle_mute`]. `exclusive` solos only these tracks (all other
+    /// solos off), or turns them off when they already were the only soloed ones.
+    pub fn toggle_solo(&mut self, track_id: TrackId, whole_file: bool, exclusive: bool) {
+        let Some(this) = self.tracks.get_track(track_id) else {
+            return;
+        };
+        let targets = self.mute_solo_targets(track_id, whole_file);
+        let solo = if exclusive {
+            let only_these = self
+                .tracks
+                .tracks
+                .iter()
+                .all(|(id, track)| track.solo == targets.contains(&id));
+            let solo = !only_these;
+            for track in self.tracks.tracks.values_mut() {
+                track.solo = false;
+            }
+            solo
+        } else {
+            !this.solo
+        };
+        for id in targets {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                track.solo = solo;
+            }
+        }
+    }
+
+    /// Send the playing tracks' audibility to the playback (it sends only changes).
+    fn sync_audible(&mut self) {
+        let any_solo = self.any_visible_solo();
+        let tracks = &self.tracks;
+        let result = self.playback.set_audible(|key| {
+            tracks
+                .get_track(key_track(key))
+                .is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo))
+        });
+        if let Err(e) = result {
+            tracing::warn!("Playback: {e:#}");
+        }
+    }
+
     /// Pause when playing (the play cursor stays where play started, unless the setting moves it to
     /// where playback stopped); otherwise play all tracks at the sample rate of the last clicked
     /// track, from the play cursor (see [`Self::play_from`] for loops and the selection).
@@ -62,6 +170,7 @@ impl Model {
     /// the same position on the new output.
     pub fn sync_output(&mut self) {
         self.playback.log_stops();
+        self.sync_audible();
         if let Err(e) = self
             .playback
             .set_stop_at_selection_end(self.user_config.playback.stop_at_selection_end)
@@ -199,6 +308,7 @@ impl Model {
             .or_else(|| self.tracks.tracks_order.first().copied())?;
         let sample_rate = self.tracks.get_track(reference_id)?.sample_rate;
 
+        let any_solo = self.any_visible_solo();
         let mut tracks = Vec::new();
         for (track_ix, &id) in self.tracks.tracks_order.iter().enumerate() {
             let Some(track) = self.tracks.get_track(id) else {
@@ -231,6 +341,8 @@ impl Model {
                 role,
                 offset: track.single.sample_ix_offset.round() as i64,
                 group,
+                key: track_key(id),
+                audible: is_heard(track.visible, track.mute, track.solo, any_solo),
             });
         }
         (!tracks.is_empty()).then_some(PlayRequest {
@@ -363,6 +475,82 @@ mod tests {
         writer.write_sample(0i16).unwrap();
         writer.finalize().unwrap();
         path
+    }
+
+    fn write_wav(name: &str, channels: u16) -> std::path::PathBuf {
+        let dir = std::path::PathBuf::from("target/test_output/playback");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..channels {
+            writer.write_sample(0i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        path
+    }
+
+    /// A model with a stereo file (tracks 0, 1) and a mono file (track 2).
+    fn three_tracks() -> (Model, Vec<crate::model::track::TrackId>) {
+        let mut model = Model::default();
+        model
+            .load_wav(&wav::ReadConfig::new(write_wav("mute-stereo.wav", 2)))
+            .unwrap();
+        model
+            .load_wav(&wav::ReadConfig::new(write_wav("mute-mono.wav", 1)))
+            .unwrap();
+        let ids = model.tracks.tracks_order.clone();
+        assert_eq!(ids.len(), 3);
+        (model, ids)
+    }
+
+    fn heard(model: &Model, ids: &[crate::model::track::TrackId]) -> Vec<bool> {
+        ids.iter().map(|&id| model.is_track_audible(id)).collect()
+    }
+
+    #[test]
+    fn solo_wins_over_mute_and_hidden_tracks_are_silent() {
+        let (mut model, ids) = three_tracks();
+        assert_eq!(heard(&model, &ids), [true, true, true]);
+        model.toggle_mute(ids[0], false, false);
+        assert_eq!(heard(&model, &ids), [false, true, true]);
+        model.toggle_solo(ids[0], false, false);
+        assert_eq!(heard(&model, &ids), [true, false, false], "solo wins");
+        // A hidden solo does not count, and hidden tracks are silent.
+        model.tracks.set_track_visibility(ids[0], false);
+        assert_eq!(heard(&model, &ids), [false, true, true]);
+        model.tracks.set_track_visibility(ids[2], false);
+        assert_eq!(heard(&model, &ids), [false, true, false]);
+        model.toggle_mute(ids[1], false, true);
+        assert!(model.tracks.tracks.values().all(|t| !t.mute), "unmute all");
+    }
+
+    #[test]
+    fn shift_applies_to_the_file_and_ctrl_solo_is_exclusive() {
+        let (mut model, ids) = three_tracks();
+        model.toggle_mute(ids[1], true, false);
+        assert_eq!(heard(&model, &ids), [false, false, true]);
+        model.toggle_mute(ids[0], true, false);
+        assert_eq!(heard(&model, &ids), [true, true, true]);
+        model.toggle_solo(ids[2], false, false);
+        model.toggle_solo(ids[0], true, true);
+        let solos: Vec<bool> = ids
+            .iter()
+            .map(|&id| model.tracks.get_track(id).unwrap().solo)
+            .collect();
+        assert_eq!(solos, [true, true, false], "exclusive: only the file");
+        model.toggle_solo(ids[0], true, true);
+        assert!(model.tracks.tracks.values().all(|t| !t.solo), "again: off");
+        // The play request carries audibility.
+        model.toggle_mute(ids[2], false, false);
+        let request = model.play_request().unwrap();
+        let audible: Vec<bool> = request.tracks.iter().map(|t| t.audible).collect();
+        assert_eq!(audible, [true, true, false]);
     }
 
     #[test]

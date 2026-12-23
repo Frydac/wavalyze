@@ -95,7 +95,7 @@ fn source_and_master_gain_multiply() {
 }
 
 #[test]
-fn mute_and_solo() {
+fn inaudible_sources_are_silent_at_once_without_a_ramp() {
     let mut mixer = Mixer::new(1);
     for value in [1.0, 2.0, 4.0] {
         mixer
@@ -103,16 +103,31 @@ fn mute_and_solo() {
             .push(Source::new(f32_buffer(&[value]), vec![out_gain(0, 1.0)]));
     }
     assert_eq!(render(&mut mixer, 0, 1), vec![7.0]);
-
-    mixer.sources[0].mute = true;
+    mixer.set_audible(0, false);
     assert_eq!(render(&mut mixer, 0, 1), vec![6.0]);
+    mixer.set_audible(0, true);
+    mixer.set_audible(2, false);
+    assert_eq!(render(&mut mixer, 0, 1), vec![3.0]);
+}
 
-    mixer.sources[2].solo = true;
-    assert_eq!(render(&mut mixer, 0, 1), vec![4.0]);
-
-    // A muted solo does not silence the others.
-    mixer.sources[2].mute = true;
-    assert_eq!(render(&mut mixer, 0, 1), vec![2.0]);
+#[test]
+fn audibility_changes_ramp() {
+    let mut mixer = Mixer::new(1);
+    mixer
+        .sources
+        .push(Source::new(f32_buffer(&[1.0; 8]), vec![out_gain(0, 1.0)]));
+    mixer.set_ramp_frames(4);
+    mixer.set_audible(0, false);
+    assert_eq!(
+        render(&mut mixer, 0, 6),
+        vec![0.75, 0.5, 0.25, 0.0, 0.0, 0.0]
+    );
+    mixer.set_audible(0, true);
+    assert_eq!(render(&mut mixer, 6, 2), vec![0.25, 0.5]);
+    // A new mixer starts at its audibility.
+    mixer.set_audible(0, false);
+    mixer.settle_levels();
+    assert_eq!(render(&mut mixer, 0, 1), vec![0.0]);
 }
 
 #[test]

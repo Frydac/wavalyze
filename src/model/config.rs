@@ -403,6 +403,13 @@ impl Config {
         (self.tracks_width_info + self.ruler_stack_extra_width() + overview_width).max(min_width)
     }
 
+    /// Keep at least one per-track ruler: the rightmost one holds the Y zoom buttons.
+    pub fn keep_a_ruler(&mut self) {
+        if !self.show_amplitude_ruler && !self.show_db_ruler {
+            self.show_amplitude_ruler = true;
+        }
+    }
+
     /// Load config from file or use default
     /// Creates the config file if it doesn't exist.
     pub fn load_from_storage_or_default() -> Self {
@@ -415,6 +422,7 @@ impl Config {
         let mut user_config = Self::default();
 
         user_config.shortcuts.normalize();
+        user_config.keep_a_ruler();
 
         #[cfg(not(target_arch = "wasm32"))]
         info!(
@@ -895,5 +903,16 @@ mod output_config_tests {
         assert_eq!(restored.log_level, crate::log::LogLevel::Info);
         let old: Config = toml::from_str("tracks_width_info = 250.0").unwrap();
         assert_eq!(old.log_level, crate::log::LogLevel::Warn);
+    }
+
+    #[test]
+    fn a_config_without_rulers_gets_the_amplitude_ruler() {
+        let mut config = Config {
+            show_amplitude_ruler: false,
+            show_db_ruler: false,
+            ..Default::default()
+        };
+        config.keep_a_ruler();
+        assert!(config.show_amplitude_ruler);
     }
 }

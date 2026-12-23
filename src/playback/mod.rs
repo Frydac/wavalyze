@@ -144,6 +144,11 @@ pub struct TrackInput {
     /// Tracks with the same group come from one source (e.g. one file); roles are resolved per
     /// group, so two tracks of one file without roles play as L/R.
     pub group: usize,
+    /// The caller's key for this track, to change its audibility while playing
+    /// ([`Playback::set_audible`]).
+    pub key: u64,
+    /// Whether the track is heard (the model's mute, solo and visibility rule).
+    pub audible: bool,
 }
 
 /// What to play: tracks of one or more sources. `sample_rate` is the rate to open the device
@@ -208,6 +213,7 @@ pub fn build_mixer(
     for (input, track) in request.tracks.iter().enumerate() {
         let mut source = Source::new(track.buffer.clone(), output_gains_for_input(&wires, input));
         source.offset = track.offset;
+        source.audible = track.audible;
         mixer.sources.push(source);
     }
     // One resampler per group and rate (a group normally has one rate: one file).
@@ -327,6 +333,8 @@ struct Active {
     /// stop is expected (the user paused).
     was_playing: bool,
     stop_expected: bool,
+    /// Key and audibility of each mixer source, as sent to the engine.
+    sources: Vec<(u64, bool)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -457,6 +465,28 @@ impl Playback {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (looping, loop_region);
+        Ok(())
+    }
+
+    /// Make the playing tracks heard or silent (ramped) by their key, see [`TrackInput::key`].
+    /// Sends only changes; call once per frame.
+    pub fn set_audible(&mut self, audible: impl Fn(u64) -> bool) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active {
+            for (source, (key, sent)) in active.sources.iter_mut().enumerate() {
+                let now = audible(*key);
+                if now != *sent {
+                    // Marked sent only once queued: a full queue retries next frame.
+                    active.engine.send(engine::Command::SetAudible {
+                        source,
+                        audible: now,
+                    })?;
+                    *sent = now;
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = audible;
         Ok(())
     }
 
@@ -721,6 +751,7 @@ impl Playback {
                     stop_at_selection_end: config.stop_at_selection_end,
                     was_playing: false,
                     stop_expected: false,
+                    sources: Vec::new(),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -752,6 +783,7 @@ impl Playback {
             );
             // The model chose the start (see `start_position`); play exactly there.
             let start = seconds_to_frame(start_seconds, rate);
+            active.sources = request.tracks.iter().map(|t| (t.key, t.audible)).collect();
             active
                 .engine
                 .send(engine::Command::SetMixer(Box::new(mixer)))?;

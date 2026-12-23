@@ -55,6 +55,9 @@ pub struct Track {
     pub height: f32,
     // track visibility in gui
     pub visible: bool,
+    /// Mute and solo for playback; see `Model::is_track_audible` for how they combine. Not saved.
+    pub mute: bool,
+    pub solo: bool,
     /// Draw a vertical guide at the peak index from the most recently computed statistics.
     pub show_peak_marker: bool,
 }
@@ -72,6 +75,8 @@ impl Track {
             track_md: TrackMetaData::None,
             height: min_total_height(track_config),
             visible: true,
+            mute: false,
+            solo: false,
             show_peak_marker: false,
         })
     }

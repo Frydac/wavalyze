@@ -150,8 +150,19 @@ pub fn show_general(ui: &mut egui::Ui, config: &mut model::Config) {
         .on_hover_text(
             "Match waveforms to the color swatches in Files. Diff waveforms keep the theme color.",
         );
-        ui.checkbox(&mut config.show_amplitude_ruler, "Show amplitude ruler");
-        ui.checkbox(&mut config.show_db_ruler, "Show dB ruler");
+        // At least one ruler stays on: the rightmost one holds the Y zoom buttons.
+        let only_one = config.show_amplitude_ruler != config.show_db_ruler;
+        let last_on = "At least one ruler stays on: it holds the Y zoom buttons (r, a)";
+        ui.add_enabled(
+            !(only_one && config.show_amplitude_ruler),
+            egui::Checkbox::new(&mut config.show_amplitude_ruler, "Show amplitude ruler"),
+        )
+        .on_disabled_hover_text(last_on);
+        ui.add_enabled(
+            !(only_one && config.show_db_ruler),
+            egui::Checkbox::new(&mut config.show_db_ruler, "Show dB ruler"),
+        )
+        .on_disabled_hover_text(last_on);
         ui.checkbox(
             &mut config.round_minmax_waveform_to_pixel_center,
             "Round zoomed-out waveform columns",
