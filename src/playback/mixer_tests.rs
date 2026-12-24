@@ -89,9 +89,28 @@ fn source_and_master_gain_multiply() {
     let mut mixer = Mixer::new(1);
     let mut source = Source::new(f32_buffer(&[1.0]), vec![out_gain(0, 0.5)]);
     source.gain = 0.5;
+    source.gain_target = 0.5;
     mixer.sources.push(source);
     mixer.master_gain = 2.0;
     assert_eq!(render(&mut mixer, 0, 1), vec![0.5]);
+}
+
+#[test]
+fn gain_changes_ramp_over_the_fade_length() {
+    let mut mixer = Mixer::new(1);
+    mixer
+        .sources
+        .push(Source::new(f32_buffer(&[1.0; 8]), vec![out_gain(0, 1.0)]));
+    mixer.set_ramp_frames(4);
+    mixer.set_gain(0, 0.0);
+    assert_eq!(
+        render(&mut mixer, 0, 6),
+        vec![0.75, 0.5, 0.25, 0.0, 0.0, 0.0]
+    );
+    // A new mixer starts at its gain without a ramp.
+    mixer.set_gain(0, 0.5);
+    mixer.settle_levels();
+    assert_eq!(render(&mut mixer, 6, 2), vec![0.5, 0.5]);
 }
 
 #[test]

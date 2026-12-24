@@ -171,6 +171,8 @@ pub struct TrackInput {
     pub audible: bool,
     /// Play as mono (0 dB on L and R, or C) whatever the role, instead of the downmix.
     pub mono: bool,
+    /// The track's trim in dB; [`Playback::MIN_GAIN_DB`] is silent.
+    pub gain_db: f32,
 }
 
 /// What to play: tracks of one or more sources. `sample_rate` is the rate to open the device
@@ -243,6 +245,8 @@ pub fn build_mixer(
         source.audible = track.audible;
         source.mono_outputs = output_gains_for_input(&mono_wires, input);
         source.mono = track.mono;
+        source.gain = db_to_gain(track.gain_db);
+        source.gain_target = source.gain;
         mixer.sources.push(source);
     }
     // One resampler per group and rate (a group normally has one rate: one file).
@@ -267,7 +271,6 @@ pub fn build_mixer(
 }
 
 /// dB to linear gain; at [`Playback::MIN_GAIN_DB`] it is silent.
-#[cfg(not(target_arch = "wasm32"))]
 fn db_to_gain(db: f32) -> f32 {
     if db <= Playback::MIN_GAIN_DB {
         0.0
@@ -310,10 +313,12 @@ pub fn start_position(cursor: f64, region: Option<&Range<f64>>, end: f64) -> f64
 }
 
 /// How a playing track sounds, see [`Playback::set_source_states`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SourceState {
     pub audible: bool,
     pub mono: bool,
+    /// Trim in dB.
+    pub gain_db: f32,
 }
 
 /// Where and what to play: the transport state, owned by the model (one copy; the engine gets
@@ -540,7 +545,7 @@ impl Playback {
         Ok(())
     }
 
-    /// Set the playing tracks' state (heard or silent, mono or downmix; ramped) by their key,
+    /// Set the playing tracks' state (heard or silent, mono or downmix, trim; ramped) by their key,
     /// see [`TrackInput::key`]. Sends only changes; call once per frame.
     pub fn set_source_states(&mut self, state: impl Fn(u64) -> SourceState) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -561,6 +566,13 @@ impl Playback {
                         mono: now.mono,
                     })?;
                     sent.mono = now.mono;
+                }
+                if now.gain_db != sent.gain_db {
+                    active.engine.send(engine::Command::SetGain {
+                        source,
+                        gain: db_to_gain(now.gain_db),
+                    })?;
+                    sent.gain_db = now.gain_db;
                 }
             }
         }
@@ -882,6 +894,7 @@ impl Playback {
                     let state = SourceState {
                         audible: t.audible,
                         mono: t.mono,
+                        gain_db: t.gain_db,
                     };
                     (t.key, state)
                 })

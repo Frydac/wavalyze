@@ -11,7 +11,7 @@ use crate::{
         selection_info::SelectionInfoE,
         track::{FlagScope, Track, TrackFlag, TrackId},
     },
-    playback::{AbSide, PlayRequest, SourceState, TrackInput, start_position},
+    playback::{AbSide, PlayRequest, Playback, SourceState, TrackInput, start_position},
 };
 
 /// Whether a track is heard. Hidden tracks never are. When any visible track is soloed, the
@@ -184,6 +184,16 @@ impl Model {
         }
     }
 
+    /// Set the trim (dB) of the tracks `scope` reaches from `track_id`.
+    pub fn set_track_gain(&mut self, track_id: TrackId, scope: FlagScope, gain_db: f32) {
+        let gain_db = gain_db.clamp(Playback::MIN_GAIN_DB, Playback::MAX_GAIN_DB);
+        for id in self.flag_targets(track_id, scope) {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                track.gain_db = gain_db;
+            }
+        }
+    }
+
     /// Whether the track plays as mono: its own switch, or the global one.
     pub fn is_track_mono(&self, track_id: TrackId) -> bool {
         self.user_config.playback.all_mono
@@ -200,6 +210,7 @@ impl Model {
             SourceState {
                 audible: track.is_some_and(|t| audibility.heard(t)),
                 mono: all_mono || track.is_some_and(|t| t.mono),
+                gain_db: track.map_or(0.0, |t| t.gain_db),
             }
         });
         if let Err(e) = result {
@@ -456,6 +467,7 @@ impl Model {
                 key: track_key(id),
                 audible: audibility.heard(track),
                 mono: self.user_config.playback.all_mono || track.mono,
+                gain_db: track.gain_db,
             });
         }
         (!tracks.is_empty()).then_some(PlayRequest {
@@ -754,6 +766,17 @@ mod tests {
         model.set_ab(Some(AbSide::B));
         assert_eq!(model.tracks.get_track(ids[1]).unwrap().ab, None);
         assert_eq!(heard(&model, &ids), [false, false, true]);
+    }
+
+    #[test]
+    fn trim_applies_to_the_scope_and_reaches_the_play_request() {
+        let (mut model, ids) =
+            three_tracks("trim_applies_to_the_scope_and_reaches_the_play_request");
+        model.set_track_gain(ids[0], FlagScope::File, -6.0);
+        model.set_track_gain(ids[2], FlagScope::Track, 100.0);
+        let request = model.play_request().unwrap();
+        let gains: Vec<f32> = request.tracks.iter().map(|t| t.gain_db).collect();
+        assert_eq!(gains, [-6.0, -6.0, crate::playback::Playback::MAX_GAIN_DB]);
     }
 
     #[test]

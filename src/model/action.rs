@@ -241,6 +241,12 @@ pub enum Action {
         scope: FlagScope,
         side: Option<AbSide>,
     },
+    /// Set the trim (dB) of the tracks `scope` reaches from a track.
+    SetTrackGain {
+        track_id: TrackId,
+        scope: FlagScope,
+        gain_db: f32,
+    },
     /// Hear A/B side `Some(side)`, or switch A/B off.
     SetAb(Option<AbSide>),
     /// A/B off: on at A; on: the other side.
@@ -490,6 +496,11 @@ impl Action {
                 scope,
                 side,
             } => model.set_track_ab(track_id, scope, side),
+            Action::SetTrackGain {
+                track_id,
+                scope,
+                gain_db,
+            } => model.set_track_gain(track_id, scope, gain_db),
             Action::SetAb(side) => model.set_ab(side),
             Action::ToggleAb => model.toggle_ab(),
             Action::TogglePlayback => {
@@ -843,6 +854,7 @@ impl Action {
             | Action::SetHoverInfo(_)
             | Action::SetSelection(_)
             | Action::SetMasterGain(_)
+            | Action::SetTrackGain { .. }
             | Action::SetFileColor { .. }
             | Action::SetFileSampleIxOffset { .. }
             | Action::SetTrackSampleIxOffset { .. }

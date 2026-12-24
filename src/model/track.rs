@@ -62,6 +62,8 @@ pub struct Track {
     pub mono: bool,
     /// A/B side this track is on; `None`: on neither, silent while A/B is on. Not saved.
     pub ab: Option<crate::playback::AbSide>,
+    /// Trim in dB for playback, e.g. to match levels for A/B. Not saved.
+    pub gain_db: f32,
     /// Draw a vertical guide at the peak index from the most recently computed statistics.
     pub show_peak_marker: bool,
 }
@@ -117,6 +119,7 @@ impl Track {
             solo: false,
             mono: false,
             ab: None,
+            gain_db: 0.0,
             show_peak_marker: false,
         })
     }

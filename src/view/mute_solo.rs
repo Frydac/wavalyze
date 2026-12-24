@@ -1,4 +1,5 @@
-//! Play-as-mono, mute and solo buttons (◎ M S), for a track and for all tracks of a group or file.
+//! Per-track playback controls: play-as-mono, mute and solo buttons (◎ M S), the A/B tag and
+//! the trim, for a track or all tracks of a group or file.
 
 use crate::{
     model::{
@@ -6,7 +7,7 @@ use crate::{
         groups::GroupId,
         track::{FlagScope, TrackFlag, TrackId},
     },
-    playback::AbSide,
+    playback::{AbSide, Playback},
     wav::file::FileId,
 };
 
@@ -195,6 +196,69 @@ pub fn ab_tag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
             track_id: tracks[0],
             scope,
             side: next,
+        });
+    }
+}
+
+/// The trim in dB of a track, or of all tracks of a group or file: their value when they all
+/// share one, else "mixed". Dragging or typing sets all of them; right-click: 0 dB.
+pub fn gain_drag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
+    let tracks = match target {
+        Target::Track(id) => vec![id],
+        Target::Group(group) => model.group_track_ids(group),
+        Target::File(file_id) => model.file_track_ids(file_id),
+    };
+    let gains: Vec<f32> = tracks
+        .iter()
+        .filter_map(|&id| model.tracks.get_track(id).map(|t| t.gain_db))
+        .collect();
+    let Some(&first) = gains.first() else {
+        return;
+    };
+    let (scope, what) = match target {
+        Target::Track(_) => (FlagScope::Track, "this track"),
+        Target::Group(_) => (FlagScope::Group, "all tracks of this group"),
+        Target::File(_) => (FlagScope::File, "all tracks of this file"),
+    };
+    // Tracks with different trims show "mixed"; a drag then starts from 0 dB, and any change
+    // sets them all.
+    let mixed = gains.iter().any(|&gain| gain != first);
+    let mut gain_db = if mixed { 0.0 } else { first };
+    let differ = if mixed {
+        "\n\nThe tracks have different trims; a change sets them all."
+    } else {
+        ""
+    };
+    let response = ui
+        .add(
+            egui::DragValue::new(&mut gain_db)
+                .speed(0.1)
+                .range(Playback::MIN_GAIN_DB..=Playback::MAX_GAIN_DB)
+                .fixed_decimals(1)
+                .custom_formatter(move |db, _| {
+                    if mixed {
+                        "mixed".to_owned()
+                    } else if db <= f64::from(Playback::MIN_GAIN_DB) {
+                        "-inf dB".to_owned()
+                    } else {
+                        format!("{db:+.1} dB")
+                    }
+                }),
+        )
+        .on_hover_text(format!(
+            "Trim of {what} for playback, e.g. to match levels for A/B. Not saved. \
+             Double-click to type; right-click for 0 dB.{differ}"
+        ));
+    let new = if response.secondary_clicked() {
+        Some(0.0)
+    } else {
+        response.changed().then_some(gain_db)
+    };
+    if let Some(gain_db) = new {
+        model.actions.push(Action::SetTrackGain {
+            track_id: tracks[0],
+            scope,
+            gain_db,
         });
     }
 }

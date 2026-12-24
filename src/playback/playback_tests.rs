@@ -14,6 +14,7 @@ fn track(data: &[f32], role: Option<Id>) -> TrackInput {
         key: 0,
         audible: true,
         mono: false,
+        gain_db: 0.0,
     }
 }
 
@@ -170,6 +171,7 @@ fn tracks_at_other_rates_are_resampled_per_group() {
         key: 1,
         audible: true,
         mono: false,
+        gain_db: 0.0,
     };
     let request = PlayRequest {
         sample_rate: 48_000,

@@ -28,8 +28,12 @@ pub struct Source {
     pub offset: Ix,
     /// Output channels and gains, from the bound wires of this track.
     pub outputs: Vec<OutputGain>,
-    /// Linear gain of this source, applied before the output gains.
+    /// Linear gain of this source (the track's trim), applied before the output gains. Changes
+    /// ramp towards `gain_target`, see [`Mixer::set_gain`].
     pub gain: f32,
+    pub gain_target: f32,
+    /// Gain change per frame while ramping.
+    pub gain_step: f32,
     /// Whether this source should be heard (the model's mute, solo and visibility rule).
     /// Changes ramp `level`, see [`Mixer::set_audible`].
     pub audible: bool,
@@ -52,6 +56,8 @@ impl Source {
             offset: 0,
             outputs,
             gain: 1.0,
+            gain_target: 1.0,
+            gain_step: 0.0,
             audible: true,
             level: 1.0,
             mono_outputs: Vec::new(),
@@ -152,9 +158,20 @@ impl Mixer {
         }
     }
 
-    /// Start every source at its audibility and mono state, without a ramp (for a new mixer).
+    /// Set a source's linear gain, ramped over the fade length (see
+    /// [`Self::set_ramp_frames`]). Out of range indices are ignored.
+    pub fn set_gain(&mut self, source_ix: usize, gain: f32) {
+        if let Some(source) = self.sources.get_mut(source_ix) {
+            source.gain_target = gain;
+            source.gain_step = (gain - source.gain).abs() * self.ramp_step;
+        }
+    }
+
+    /// Start every source at its audibility, mono state and gain, without a ramp (for a new
+    /// mixer).
     pub fn settle_levels(&mut self) {
         for source in &mut self.sources {
+            source.gain = source.gain_target;
             source.level = if source.audible { 1.0 } else { 0.0 };
             source.mono_mix = if source.mono { 1.0 } else { 0.0 };
         }
@@ -256,8 +273,8 @@ fn is_silent(source: &Source) -> bool {
     !source.audible && source.level == 0.0
 }
 
-/// A source's gain and mono share per frame, while they ramp towards its audibility and mono
-/// state.
+/// A source's gain and mono share per frame, while they ramp towards its audibility, mono
+/// state and gain.
 struct Levels {
     level: f32,
     target: f32,
@@ -265,6 +282,9 @@ struct Levels {
     mix_target: f32,
     step: f32,
     gain: f32,
+    gain_target: f32,
+    gain_step: f32,
+    master_gain: f32,
 }
 
 impl Levels {
@@ -275,7 +295,10 @@ impl Levels {
             mix: source.mono_mix,
             mix_target: if source.mono { 1.0 } else { 0.0 },
             step,
-            gain: source.gain * master_gain,
+            gain: source.gain,
+            gain_target: source.gain_target,
+            gain_step: source.gain_step,
+            master_gain,
         }
     }
 
@@ -283,10 +306,14 @@ impl Levels {
     fn next(&mut self) -> (f32, f32) {
         self.level = ramp(self.level, self.target, self.step);
         self.mix = ramp(self.mix, self.mix_target, self.step);
-        (self.gain * self.level, self.mix)
+        if self.gain != self.gain_target {
+            self.gain = ramp(self.gain, self.gain_target, self.gain_step);
+        }
+        (self.gain * self.master_gain * self.level, self.mix)
     }
 
     fn store(&self, source: &mut Source) {
+        source.gain = self.gain;
         source.level = self.level;
         source.mono_mix = self.mix;
     }

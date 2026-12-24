@@ -46,6 +46,11 @@ pub enum Command {
         source: usize,
         mono: bool,
     },
+    /// Linear gain of a mixer source (the track's trim), ramped over the fade length.
+    SetGain {
+        source: usize,
+        gain: f32,
+    },
 }
 
 /// A part of the timeline, `start..end` in frames.
@@ -396,6 +401,7 @@ impl Callback {
             }
             Command::SetAudible { source, audible } => self.mixer.set_audible(source, audible),
             Command::SetMono { source, mono } => self.mixer.set_mono(source, mono),
+            Command::SetGain { source, gain } => self.mixer.set_gain(source, gain),
             Command::SetMasterGain(gain) => {
                 self.master_gain_target = gain;
                 if self.playing {

@@ -137,6 +137,14 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                 .body(|ui| {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
+                        ui.label("trim:");
+                        super::mute_solo::gain_drag(
+                            ui,
+                            model,
+                            super::mute_solo::Target::File(row.file_id),
+                        );
+                    });
+                    ui.horizontal(|ui| {
                         ui.label("offset:");
                         let mut sample_ix_offset = row.sample_ix_offset;
                         if ui
