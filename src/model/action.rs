@@ -35,6 +35,9 @@ pub enum Action {
     /// Load WAV bytes opened together (browser picker or drop, no disk access), as
     /// [`Action::OpenFilePaths`].
     OpenFilesBytes(Vec<wav::ReadConfigBytes>),
+    /// Move the play cursor back or forward by the seek step (`other_step`: the second one);
+    /// while playing, playback jumps there.
+    Seek { forward: bool, other_step: bool },
     /// Integrate a fully-loaded WAV file into the model. Pushed by background load jobs on success.
     IntegrateLoadedFile {
         generation: u64,
@@ -336,6 +339,10 @@ impl Action {
                 }
             }
             Action::OpenFilesBytes(configs) => model.open_files_bytes(configs),
+            Action::Seek {
+                forward,
+                other_step,
+            } => model.seek(forward, other_step),
             Action::OpenDiffFilePaths { file_a, file_b } => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {

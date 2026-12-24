@@ -105,9 +105,20 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                     }
                 }),
         )
-        .on_hover_text("Master gain on all outputs. Double-click to type; right-click for 0 dB.");
+        .on_hover_text(
+            "Master gain on all outputs. Drag or scroll (Shift: finer); double-click to type; \
+         right-click for 0 dB.",
+        );
     if response.changed() {
         model.actions.push(Action::SetMasterGain(gain_db));
+    }
+    if let Some(db) = super::util::wheel_db(
+        ui,
+        &response,
+        gain_db,
+        Playback::MIN_GAIN_DB..=Playback::MAX_GAIN_DB,
+    ) {
+        model.actions.push(Action::SetMasterGain(db));
     }
     if response.secondary_clicked() {
         model.actions.push(Action::SetMasterGain(0.0));

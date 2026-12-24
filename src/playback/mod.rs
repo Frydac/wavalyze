@@ -49,8 +49,51 @@ pub struct PlaybackConfig {
     /// A click on a waveform while playing also moves the playhead there (playback goes on).
     /// Off: it only sets the play cursor, where the next play starts.
     pub click_jumps: bool,
+    /// How far the seek keys move (Left / Right).
+    pub seek_step: SeekStep,
+    /// How far the seek keys with the other step move (Shift + Left / Right).
+    pub seek_step_other: SeekStep,
     /// Which device to play on, and how.
     pub output: OutputConfig,
+}
+
+/// How far a seek key moves the play cursor (or the playhead while playing).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct SeekStep {
+    pub amount: f64,
+    pub unit: SeekUnit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum SeekUnit {
+    /// Percent of the length of all files (the timeline end).
+    Percent,
+    Seconds,
+    /// Samples at the reference rate (the rate most visible tracks have).
+    Samples,
+}
+
+impl SeekUnit {
+    pub const ALL: [Self; 3] = [Self::Percent, Self::Seconds, Self::Samples];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Percent => "%",
+            Self::Seconds => "s",
+            Self::Samples => "samples",
+        }
+    }
+}
+
+impl SeekStep {
+    /// The step in seconds, for a timeline ending at `end` with tracks at `sample_rate`.
+    pub fn seconds(self, end: f64, sample_rate: u32) -> f64 {
+        match self.unit {
+            SeekUnit::Percent => self.amount / 100.0 * end,
+            SeekUnit::Seconds => self.amount,
+            SeekUnit::Samples => self.amount / f64::from(sample_rate.max(1)),
+        }
+    }
 }
 
 /// The output device and stream settings. `None` fields mean automatic.
@@ -137,6 +180,14 @@ impl Default for PlaybackConfig {
             stop_at_selection_end: true,
             all_mono: false,
             click_jumps: false,
+            seek_step: SeekStep {
+                amount: 1.0,
+                unit: SeekUnit::Seconds,
+            },
+            seek_step_other: SeekStep {
+                amount: 10.0,
+                unit: SeekUnit::Percent,
+            },
             lfe: LfeDownmix::default(),
             output: OutputConfig::default(),
         }

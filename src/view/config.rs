@@ -256,6 +256,16 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
         downmix::{LfeDownmix, MonoTarget},
     };
     section(ui, "Playback", |ui| {
+        use crate::model::shortcuts::ShortcutAction;
+        let keys = |back, forward| {
+            let hint = |action| super::util::shortcut_hint(ui.ctx(), &config.shortcuts, action);
+            format!("{}{}", hint(back), hint(forward))
+        };
+        let seek_keys = keys(ShortcutAction::SeekBack, ShortcutAction::SeekForward);
+        let other_seek_keys = keys(
+            ShortcutAction::SeekBackOther,
+            ShortcutAction::SeekForwardOther,
+        );
         let playback = &mut config.playback;
         grid("playback_settings_grid", 2).show(ui, |ui| {
             ui.label("Fade").on_hover_text(
@@ -323,6 +333,17 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                 );
             ui.end_row();
 
+            ui.label("Seek step")
+                .on_hover_text(format!("How far Seek Back / Forward move{seek_keys}."));
+            seek_step_ui(ui, "seek_step", &mut playback.seek_step);
+            ui.end_row();
+
+            ui.label("Other seek step").on_hover_text(format!(
+                "How far Seek Back / Forward, Other Step move{other_seek_keys}."
+            ));
+            seek_step_ui(ui, "seek_step_other", &mut playback.seek_step_other);
+            ui.end_row();
+
             ui.label("Selection");
             ui.checkbox(&mut playback.stop_at_selection_end, "Stop at its end")
                 .on_hover_text(
@@ -332,6 +353,36 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
             ui.end_row();
         });
     });
+}
+
+/// A seek step: an amount and its unit. Percent: of the length of all files; samples: at the
+/// rate most visible tracks have.
+fn seek_step_ui(ui: &mut egui::Ui, id: &str, step: &mut crate::playback::SeekStep) {
+    use crate::playback::SeekUnit;
+    ui.horizontal(|ui| {
+        let (speed, decimals) = match step.unit {
+            SeekUnit::Percent => (0.1, 1),
+            SeekUnit::Seconds => (0.01, 3),
+            SeekUnit::Samples => (1.0, 0),
+        };
+        ui.add(
+            egui::DragValue::new(&mut step.amount)
+                .speed(speed)
+                .range(0.0..=f64::MAX)
+                .fixed_decimals(decimals),
+        );
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(step.unit.label())
+            .show_ui(ui, |ui| {
+                for unit in SeekUnit::ALL {
+                    ui.selectable_value(&mut step.unit, unit, unit.label());
+                }
+            });
+    })
+    .response
+    .on_hover_text(
+        "%: of the length of all files. samples: at the sample rate most visible tracks have.",
+    );
 }
 
 pub fn show_shortcuts(ui: &mut egui::Ui, config: &mut model::Config) {

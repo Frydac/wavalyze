@@ -247,12 +247,18 @@ pub fn gain_drag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
         )
         .on_hover_text(format!(
             "Trim of {what} for playback, e.g. to match levels for A/B. Not saved. \
-             Double-click to type; right-click for 0 dB.{differ}"
+             Drag or scroll (Shift: finer); double-click to type; right-click for 0 dB.{differ}"
         ));
+    let wheel = super::util::wheel_db(
+        ui,
+        &response,
+        gain_db,
+        Playback::MIN_GAIN_DB..=Playback::MAX_GAIN_DB,
+    );
     let new = if response.secondary_clicked() {
         Some(0.0)
     } else {
-        response.changed().then_some(gain_db)
+        wheel.or_else(|| response.changed().then_some(gain_db))
     };
     if let Some(gain_db) = new {
         model.actions.push(Action::SetTrackGain {

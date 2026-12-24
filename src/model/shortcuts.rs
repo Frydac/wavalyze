@@ -30,10 +30,14 @@ pub enum ShortcutAction {
     ToggleAllMono,
     ToggleAb,
     AbOff,
+    SeekBack,
+    SeekForward,
+    SeekBackOther,
+    SeekForwardOther,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -52,6 +56,10 @@ impl ShortcutAction {
         Self::ToggleAllMono,
         Self::ToggleAb,
         Self::AbOff,
+        Self::SeekBack,
+        Self::SeekForward,
+        Self::SeekBackOther,
+        Self::SeekForwardOther,
     ];
 
     pub fn label(self) -> &'static str {
@@ -74,6 +82,10 @@ impl ShortcutAction {
             Self::ToggleAllMono => "Play All As Mono On/Off",
             Self::ToggleAb => "A/B: Switch Side (On At A)",
             Self::AbOff => "A/B Off",
+            Self::SeekBack => "Seek Back",
+            Self::SeekForward => "Seek Forward",
+            Self::SeekBackOther => "Seek Back, Other Step",
+            Self::SeekForwardOther => "Seek Forward, Other Step",
         }
     }
 }
@@ -232,6 +244,10 @@ impl ShortcutConfig {
             ShortcutAction::ToggleAllMono => key("M").with_alt(),
             ShortcutAction::ToggleAb => key("B"),
             ShortcutAction::AbOff => key("B").with_shift(),
+            ShortcutAction::SeekBack => key("ArrowLeft"),
+            ShortcutAction::SeekForward => key("ArrowRight"),
+            ShortcutAction::SeekBackOther => key("ArrowLeft").with_shift(),
+            ShortcutAction::SeekForwardOther => key("ArrowRight").with_shift(),
         }
     }
 
@@ -335,6 +351,22 @@ pub fn dispatch_shortcuts(
                     ShortcutAction::ToggleAllMono => actions.push(Action::ToggleAllMono),
                     ShortcutAction::ToggleAb => actions.push(Action::ToggleAb),
                     ShortcutAction::AbOff => actions.push(Action::SetAb(None)),
+                    ShortcutAction::SeekBack => actions.push(Action::Seek {
+                        forward: false,
+                        other_step: false,
+                    }),
+                    ShortcutAction::SeekForward => actions.push(Action::Seek {
+                        forward: true,
+                        other_step: false,
+                    }),
+                    ShortcutAction::SeekBackOther => actions.push(Action::Seek {
+                        forward: false,
+                        other_step: true,
+                    }),
+                    ShortcutAction::SeekForwardOther => actions.push(Action::Seek {
+                        forward: true,
+                        other_step: true,
+                    }),
                 }
             }
         }

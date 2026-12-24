@@ -186,6 +186,56 @@ pub fn shortcut_hint(
         .unwrap_or_default()
 }
 
+/// A dB value moved by the mouse wheel over `response`: 1 dB per notch, 0.1 dB with Shift
+/// (touchpad scrolls count per line's worth), clamped to `range`. The scroll is consumed, so a
+/// surrounding scroll area does not move. `None` when there was no whole step.
+pub fn wheel_db(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    db: f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> Option<f32> {
+    if !response.hovered() {
+        return None;
+    }
+    let line = ui
+        .ctx()
+        .options(|o| o.input_options.line_scroll_speed.max(1.0));
+    let (lines, shift) = ui.input(|i| {
+        let lines: f32 = i
+            .events
+            .iter()
+            .map(|event| match event {
+                egui::Event::MouseWheel { unit, delta, .. } => {
+                    let d = delta.x + delta.y;
+                    match unit {
+                        egui::MouseWheelUnit::Line => d,
+                        egui::MouseWheelUnit::Point => d / line,
+                        egui::MouseWheelUnit::Page => d * 10.0,
+                    }
+                }
+                _ => 0.0,
+            })
+            .sum();
+        (lines, i.modifiers.shift)
+    });
+    if lines == 0.0 && ui.input(|i| i.smooth_scroll_delta == egui::Vec2::ZERO) {
+        return None;
+    }
+    ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    // Keep the fraction of a notch (touchpads) for the next frames.
+    let id = response.id.with("wheel_db");
+    let total = ui.data(|d| d.get_temp::<f32>(id).unwrap_or(0.0)) + lines;
+    let notches = total.trunc();
+    ui.data_mut(|d| d.insert_temp(id, total - notches));
+    if notches == 0.0 {
+        return None;
+    }
+    let step = if shift { 0.1 } else { 1.0 };
+    let new = ((db + notches * step) / step).round() * step;
+    Some(new.clamp(*range.start(), *range.end()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ruler_zero_deadzone, sample_value_readout_visible, zoom_delta_to_scroll_delta};

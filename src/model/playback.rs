@@ -333,7 +333,7 @@ impl Model {
             && let Some(region) = self.selection_seconds()
             && (old_start != Some(region.start) || !region.contains(&self.transport.play_cursor))
         {
-            self.transport.play_cursor = region.start;
+            self.transport.play_cursor = region.start.max(0.0);
         }
     }
 
@@ -377,13 +377,42 @@ impl Model {
         Some(range.start as f64 / rate..range.end as f64 / rate)
     }
 
-    /// Set where the next play starts. While playing, playback goes on, or with the "click
-    /// jumps" setting jumps there (with loop on, by the start rule of [`Self::play_from`]).
+    /// Set where the next play starts (not before 0, where playback starts anyway). While
+    /// playing, playback goes on, or with the "click jumps" setting jumps there (with loop on, by
+    /// the start rule of [`Self::play_from`]).
     pub fn set_play_cursor(&mut self, seconds: f64) {
+        let seconds = seconds.max(0.0);
         self.transport.play_cursor = seconds;
         if self.user_config.playback.click_jumps && self.playback.is_playing() {
             tracing::info!("Playback jumps to {seconds:.3} s (click)");
             match self.play_from(seconds) {
+                Ok(Some(start)) => self.transport.play_cursor = start,
+                Ok(None) => {}
+                Err(e) => tracing::warn!("Playback: {e:#}"),
+            }
+        }
+    }
+
+    /// Move the play cursor (from the playhead while playing) back or forward by a seek step,
+    /// within 0 and the end of all files; while playing, playback jumps there.
+    pub fn seek(&mut self, forward: bool, other_step: bool) {
+        let Some(end) = self.play_request().map(|request| request.end_seconds()) else {
+            return;
+        };
+        let config = &self.user_config.playback;
+        let step = if other_step {
+            config.seek_step_other
+        } else {
+            config.seek_step
+        };
+        let rate = self.tracks.reference_sample_rate().unwrap_or(48_000);
+        let delta = step.seconds(end, rate);
+        let from = self.playhead().unwrap_or(self.transport.play_cursor);
+        let to = if forward { from + delta } else { from - delta };
+        let to = to.clamp(0.0, end);
+        self.transport.play_cursor = to;
+        if self.playback.is_playing() {
+            match self.play_from(to) {
                 Ok(Some(start)) => self.transport.play_cursor = start,
                 Ok(None) => {}
                 Err(e) => tracing::warn!("Playback: {e:#}"),
@@ -681,6 +710,10 @@ mod tests {
     }
 
     fn write_wav(name: &str, channels: u16) -> std::path::PathBuf {
+        write_wav_frames(name, channels, 1)
+    }
+
+    fn write_wav_frames(name: &str, channels: u16, frames: usize) -> std::path::PathBuf {
         let dir = std::path::PathBuf::from("target/test_output/playback");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
@@ -691,7 +724,7 @@ mod tests {
             sample_format: hound::SampleFormat::Int,
         };
         let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for _ in 0..channels {
+        for _ in 0..channels as usize * frames {
             writer.write_sample(0i16).unwrap();
         }
         writer.finalize().unwrap();
@@ -721,6 +754,39 @@ mod tests {
 
     fn heard(model: &Model, ids: &[crate::model::track::TrackId]) -> Vec<bool> {
         ids.iter().map(|&id| model.is_track_audible(id)).collect()
+    }
+
+    #[test]
+    fn seek_moves_the_play_cursor_within_the_files() {
+        use crate::playback::{SeekStep, SeekUnit};
+        let mut model = Model::default();
+        model
+            .load_wav(&wav::ReadConfig::new(write_wav_frames(
+                "seek_moves_the_play_cursor_within_the_files.wav",
+                1,
+                100,
+            )))
+            .unwrap();
+        let rate = f64::from(model.tracks.reference_sample_rate().unwrap());
+        let end = model.play_request().unwrap().end_seconds();
+        model.user_config.playback.seek_step = SeekStep {
+            amount: 10.0,
+            unit: SeekUnit::Samples,
+        };
+        model.user_config.playback.seek_step_other = SeekStep {
+            amount: 100.0,
+            unit: SeekUnit::Percent,
+        };
+        model.seek(true, false);
+        assert_eq!(model.transport.play_cursor, 10.0 / rate);
+        model.seek(false, false);
+        model.seek(false, false);
+        assert_eq!(model.transport.play_cursor, 0.0, "not before 0");
+        model.seek(true, true);
+        assert_eq!(model.transport.play_cursor, end, "not past the end");
+        // A click before 0 puts the play cursor at 0.
+        model.set_play_cursor(-1.0);
+        assert_eq!(model.transport.play_cursor, 0.0);
     }
 
     #[test]

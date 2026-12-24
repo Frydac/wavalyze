@@ -17,7 +17,8 @@ The transport bar sits above the tool bar.
 | 🗙 | Esc | Clear the loop region (only while there is one) |
 | Mono | Alt + M | Play every track as mono, see [Play as mono](#play-as-mono) |
 | Off \| A \| B | B, Shift + B | A/B comparison, see [A/B](#ab). B switches it on at A, or to the other side; Shift + B switches it off |
-| 🔊 | | Master gain on all outputs. Double-click to type a value, right-click for 0 dB |
+| ← / → | ← →, Shift + ← → | Seek back / forward, see [Seek](#seek) |
+| 🔊 | | Master gain on all outputs. Drag or scroll (1 dB a notch, Shift: 0.1 dB), double-click to type a value, right-click for 0 dB |
 | CLIP | | Lights when the output goes past full scale and shows by how much. Click to reset |
 
 Settings > Shortcuts lists all keys. They cannot be changed yet.
@@ -28,8 +29,9 @@ shows why. Wavalyze never moves playback to another device on its own. Press pla
 
 ### Where play starts
 
-- **Play cursor.** A click on a waveform sets the play cursor: where the next play starts. A
-  selection moves the play cursor to its start, but only while stopped or paused.
+- **Play cursor.** A click on a waveform sets the play cursor: where the next play starts (a
+  click before 0 sets it to 0). A selection moves the play cursor to its start, but only while
+  stopped or paused.
 - **Pause.** By default, pausing puts the play cursor back where play started, so play, pause,
   play repeats the same part. With Settings > Playback > Pause "Moves the play cursor", play
   resumes where it paused.
@@ -43,6 +45,13 @@ shows why. Wavalyze never moves playback to another device on its own. Press pla
   The loop region is drawn in the overview and the tracks. The region is set when play starts,
   but loop can be switched on and off while playing.
 - A play cursor past the end of all files starts from 0.
+
+### Seek
+
+← and → move the play cursor back and forward; while playing, playback jumps there. Shift + ← →
+use a second step. Settings > Playback > Seek step and Other seek step set them, each in percent
+of the length of all files, in seconds or in samples (at the rate most visible tracks have).
+Defaults: 1 s, and 10 % with Shift. Seeking stops at 0 and at the end of all files.
 
 With Settings > Playback > View "Follow playhead" (on by default), the view pages along when the
 playhead leaves it.
@@ -150,8 +159,8 @@ on B. Switching sides while playing crossfades. The sides are not saved.
 Every track has a trim for playback, from -inf (shown at -60 dB) to +12 dB, for example to match
 levels before an A/B comparison. Set it in the Groups tab per track or per group, or in a file row
 of the Files tab for all tracks of the file. When the tracks differ, the group or file shows
-"mixed", and a change sets them all to one value. Double-click to type a value, right-click for
-0 dB. Changes ramp over the fade length. The trim is not saved, and it does not change what is
+"mixed", and a change sets them all to one value. Drag or scroll (1 dB a notch, Shift: 0.1 dB),
+double-click to type a value, right-click for 0 dB. Changes ramp over the fade length. The trim is not saved, and it does not change what is
 drawn.
 
 ## Stereo downmix
