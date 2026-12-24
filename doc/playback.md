@@ -16,10 +16,11 @@ The transport bar sits above the tool bar.
 | ⬌ | Shift + L | Set the loop region to the selection |
 | 🗙 | Esc | Clear the loop region (only while there is one) |
 | Mono | Alt + M | Play every track as mono, see [Play as mono](#play-as-mono) |
+| Off \| A \| B | B, Shift + B | A/B comparison, see [A/B](#ab). B switches it on at A, or to the other side; Shift + B switches it off |
 | 🔊 | | Master gain on all outputs. Double-click to type a value, right-click for 0 dB |
 | CLIP | | Lights when the output goes past full scale and shows by how much. Click to reset |
 
-All keys can be changed in Settings > Shortcuts.
+Settings > Shortcuts lists all keys. They cannot be changed yet.
 
 The bar also shows the time of the playhead while playing, and of the play cursor otherwise.
 When the output stops by itself (for example, the device disappeared), playback stops and the bar
@@ -49,7 +50,9 @@ playhead leaves it.
 ## What plays
 
 Every visible track of every open file plays, each at its position on the timeline (file offsets
-included). Diff tracks play too. Channels marked as padding are left out.
+included). Diff tracks play too. Channels marked as padding are left out. Which of them are heard
+depends on [mute and solo](#mute-solo-and-play-as-mono) and [A/B](#ab); each track's
+[trim](#trim) sets its level.
 
 The output opens at the sample rate of the last clicked track's file. Settings > Playback >
 Sample rate can fix it to one rate instead. Files at other rates, or all files when the device
@@ -61,12 +64,15 @@ their length (default 5 ms; 0 switches instantly and clicks).
 ## Mute, solo and play as mono
 
 Every track has three toggles at the top of its sidebar: ◎ (play as mono), M (mute) and S (solo).
-Every file row in the Files tab has the same three. They act on all tracks of that file. A button
-filled with its colour is on; an outlined button is on for only some of the file's tracks.
+Every file row in the Files tab and every group in the [Groups tab](#groups) has the same three.
+They act on all tracks of that file or group. A button filled with its colour is on; an outlined
+button is on for only some of the tracks.
 
 ### Who is heard
 
 - Hidden tracks are never heard, and their solo does not count.
+- With [A/B](#ab) on, only the tracks on the chosen side can be heard, and only their solos count.
+  The rules below apply among those tracks.
 - When any visible track is soloed, only the soloed tracks are heard, also when they are muted:
   solo wins over mute.
 - Otherwise every track that is not muted is heard.
@@ -78,15 +84,15 @@ file.
 
 ◎, M and S all work the same way:
 
-| Input | On a track | On a file row |
+| Input | On a track | On a file row or group |
 |---|---|---|
-| Click | Toggle this track | Toggle all tracks of the file |
-| Shift + click | Toggle all tracks of its file | Same as click |
-| Ctrl + click | Only this track: off on all other tracks. Again: off | Only this file's tracks |
-| Ctrl + Shift + click | Only this file's tracks | Same as Ctrl + click |
+| Click | Toggle this track | Toggle all its tracks |
+| Shift + click | Toggle all tracks of its group | Same as click |
+| Ctrl + click | Only this track: off on all other tracks. Again: off | Only its tracks |
+| Ctrl + Shift + click | Only the tracks of its group | Same as Ctrl + click |
 
 A toggle on several tracks sets them all to the opposite of the clicked track's state (for a file
-row: off when all are on, otherwise on).
+row or group: off when all are on, otherwise on).
 
 ### Keys
 
@@ -106,6 +112,47 @@ A track with ◎ on plays at 0 dB on L and R (or on C, see below), whatever its 
 tracks are heard too. The transport's Mono button does this for all tracks, on top of the
 per-track switches; it is saved in the settings, the per-track switches are not. Switching while
 playing crossfades.
+
+## Groups
+
+The Groups tab in the left panel lists the tracks by group:
+
+- **One group per file**, named after the file.
+- **A bed:** mono files opened together (in one file dialog choice, one drop or on the command
+  line) form one group when their names differ only in the channel role at the end, for example
+  `Song-L.wav`, `Song-R.wav` and `Song-C.wav`. They also need the same sample rate, and no role
+  may appear twice. The group is named after the shared part (`Song`); its hover lists the files.
+  The Files tab still lists each file.
+- **Other** holds the tracks of no file, such as diff tracks.
+
+Each group row has the A/B tag and ◎ M S for all its tracks. Open the row to see its tracks and
+set the [trim](#trim) of the group or of each track. Shift + click on a track's ◎ M S or A/B tag
+acts on its whole group.
+
+## A/B
+
+A/B compares two sets of tracks, for example two versions of a mix. Every track is on side A, on
+side B or on neither, shown by the tag next to its ◎ M S (– for neither). Click the tag to cycle
+– → A → B → –; on a group or file row it sets all their tracks.
+
+The transport's Off | A | B switch (keys: B to switch on or to the other side, Shift + B for off)
+chooses what is heard:
+
+- **Off:** A/B has no effect, and the tags are drawn faintly.
+- **A or B:** only the tracks on that side can be heard. Mute, solo and mono keep working for
+  them; the other tracks keep their buttons but are silent.
+
+When A/B is switched on and no track is on a side yet, the first group goes on A and the second
+on B. Switching sides while playing crossfades. The sides are not saved.
+
+## Trim
+
+Every track has a trim for playback, from -inf (shown at -60 dB) to +12 dB, for example to match
+levels before an A/B comparison. Set it in the Groups tab per track or per group, or in a file row
+of the Files tab for all tracks of the file. When the tracks differ, the group or file shows
+"mixed", and a change sets them all to one value. Double-click to type a value, right-click for
+0 dB. Changes ramp over the fade length. The trim is not saved, and it does not change what is
+drawn.
 
 ## Stereo downmix
 
