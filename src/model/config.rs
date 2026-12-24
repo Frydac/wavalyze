@@ -486,10 +486,7 @@ impl Config {
 mod tests {
     use super::BlockConfig;
     use super::{ColorPaletteSet, Config, ThemeColors};
-    use crate::model::{
-        ruler::ValueDisplayScale,
-        shortcuts::{ShortcutAction, ShortcutScope},
-    };
+    use crate::model::{ruler::ValueDisplayScale, shortcuts::ShortcutAction};
     use egui::Color32;
 
     #[test]
@@ -506,10 +503,7 @@ mod tests {
     fn default_config_has_shortcuts() {
         let config = Config::default();
 
-        assert_eq!(
-            config.shortcuts.bindings.len(),
-            ShortcutAction::ALL.len() * ShortcutScope::ALL.len()
-        );
+        assert_eq!(config.shortcuts.bindings.len(), ShortcutAction::ALL.len());
     }
 
     #[test]
@@ -706,10 +700,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(config.value_display_scale, ValueDisplayScale::default());
-        assert_eq!(
-            config.shortcuts.bindings.len(),
-            ShortcutAction::ALL.len() * ShortcutScope::ALL.len()
-        );
+        assert_eq!(config.shortcuts.bindings.len(), ShortcutAction::ALL.len());
         assert_eq!(config.colors, ColorPaletteSet::default());
     }
 

@@ -1,4 +1,4 @@
-use crate::model::{self, shortcuts::ShortcutScope};
+use crate::model;
 use egui;
 
 /// The tabs of the Settings panel.
@@ -335,20 +335,15 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
 }
 
 pub fn show_shortcuts(ui: &mut egui::Ui, config: &mut model::Config) {
-    for scope in ShortcutScope::ALL {
-        section(ui, scope.label(), |ui| {
-            grid(&format!("shortcuts_grid_{scope:?}"), 2).show(ui, |ui| {
-                for binding in &config.shortcuts.bindings {
-                    if binding.scope != scope {
-                        continue;
-                    }
-                    ui.label(binding.action.label());
-                    ui.monospace(binding.formatted(ui.ctx()));
-                    ui.end_row();
-                }
-            });
+    section(ui, "Shortcuts", |ui| {
+        grid("shortcuts_grid", 2).show(ui, |ui| {
+            for binding in &config.shortcuts.bindings {
+                ui.label(binding.action.label());
+                ui.monospace(binding.formatted(ui.ctx()));
+                ui.end_row();
+            }
         });
-    }
+    });
     if ui.button("Reset shortcuts").clicked() {
         config.reset_shortcuts_to_default();
     }

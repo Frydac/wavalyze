@@ -172,6 +172,20 @@ pub fn sample_value_readout_visible(samples_per_pixel: f32, max_samples_per_pixe
     samples_per_pixel < max_samples_per_pixel
 }
 
+/// The keys bound to `action`, for a hover text: ` (Ctrl+0)`; empty when unbound. Follows the
+/// user's bindings.
+pub fn shortcut_hint(
+    ctx: &egui::Context,
+    config: &crate::model::shortcuts::ShortcutConfig,
+    action: crate::model::shortcuts::ShortcutAction,
+) -> String {
+    config
+        .binding_for(action)
+        .filter(|binding| binding.to_keyboard_shortcut().is_some())
+        .map(|binding| format!(" ({})", binding.formatted(ctx)))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ruler_zero_deadzone, sample_value_readout_visible, zoom_delta_to_scroll_delta};

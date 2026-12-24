@@ -140,7 +140,6 @@ impl View {
             .push(Action::SetHoverInfo(HoverInfoE::NotHovered));
         if shortcuts::dispatch_shortcuts(
             ctx,
-            &self.model.tracks,
             &self.model.transport,
             &self.model.user_config.shortcuts,
             &mut self.model.actions,
@@ -418,16 +417,11 @@ impl View {
             egui::menu::bar(ui, |ui| {
                 let is_web = cfg!(target_arch = "wasm32");
                 ui.menu_button("File", |ui| {
-                    // Menus show global bindings; one-hand bindings only work over the
-                    // navigation surface, so showing them here would be misleading.
                     let open_shortcut = self
                         .model
                         .user_config
                         .shortcuts
-                        .binding_for(
-                            shortcuts::ShortcutAction::OpenWavFiles,
-                            shortcuts::ShortcutScope::Global,
-                        )
+                        .binding_for(shortcuts::ShortcutAction::OpenWavFiles)
                         .map(|binding| binding.formatted(ctx))
                         .unwrap_or_default();
                     if ui
@@ -443,10 +437,7 @@ impl View {
                         .model
                         .user_config
                         .shortcuts
-                        .binding_for(
-                            shortcuts::ShortcutAction::CloseAll,
-                            shortcuts::ShortcutScope::Global,
-                        )
+                        .binding_for(shortcuts::ShortcutAction::CloseAll)
                         .map(|binding| binding.formatted(ctx))
                         .unwrap_or_default();
                     if ui
