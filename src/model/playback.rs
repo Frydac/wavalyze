@@ -8,7 +8,7 @@ use crate::{
     model::{
         Model,
         selection_info::SelectionInfoE,
-        track::{TrackFlag, TrackId},
+        track::{FlagScope, TrackFlag, TrackId},
     },
     playback::{PlayRequest, SourceState, TrackInput, start_position},
 };
@@ -59,31 +59,36 @@ impl Model {
             .collect()
     }
 
-    /// The track, or with `whole_file` all tracks of its file (a track without a file alone).
-    fn mute_solo_targets(&self, track_id: TrackId, whole_file: bool) -> Vec<TrackId> {
-        let file = whole_file
-            .then(|| self.get_file_channel_for_track(track_id))
-            .flatten();
-        match file {
-            Some((file, _)) => self.tracks_of(file),
-            None => vec![track_id],
+    /// The tracks `scope` reaches from `track_id` (a track without a file: its group).
+    fn flag_targets(&self, track_id: TrackId, scope: FlagScope) -> Vec<TrackId> {
+        let file = || {
+            self.get_file_channel_for_track(track_id)
+                .map(|(file, _)| file)
+        };
+        match scope {
+            FlagScope::Track => vec![track_id],
+            FlagScope::Group => self.group_track_ids(self.group_of(track_id)),
+            FlagScope::File => match file() {
+                Some(file) => self.tracks_of(file),
+                None => self.group_track_ids(self.group_of(track_id)),
+            },
         }
     }
 
-    /// Toggle a flag (◎ M S) of the track, or with `whole_file` of all tracks of its file, to
-    /// the opposite of this track's state. `exclusive`: set it on these tracks only (off on all
-    /// others), or off when these already were the only ones with it.
+    /// Toggle a flag (◎ M S) of the tracks `scope` reaches from `track_id`, to the opposite of
+    /// this track's state. `exclusive`: set it on these tracks only (off on all others), or off
+    /// when these already were the only ones with it.
     pub fn toggle_flag(
         &mut self,
         flag: TrackFlag,
         track_id: TrackId,
-        whole_file: bool,
+        scope: FlagScope,
         exclusive: bool,
     ) {
         let Some(this) = self.tracks.get_track(track_id).map(|t| flag.get(t)) else {
             return;
         };
-        let targets = self.mute_solo_targets(track_id, whole_file);
+        let targets = self.flag_targets(track_id, scope);
         let on = if exclusive {
             let only_these = self
                 .tracks
@@ -512,7 +517,11 @@ mod page_tests {
 mod tests {
     use crate::{
         audio::Id,
-        model::{Model, track::TrackFlag},
+        model::{
+            Model,
+            groups::GroupId,
+            track::{FlagScope, TrackFlag},
+        },
         wav,
     };
 
@@ -579,9 +588,9 @@ mod tests {
     fn solo_wins_over_mute_and_hidden_tracks_are_silent() {
         let (mut model, ids) = three_tracks("solo_wins_over_mute_and_hidden_tracks_are_silent");
         assert_eq!(heard(&model, &ids), [true, true, true]);
-        model.toggle_flag(TrackFlag::Mute, ids[0], false, false);
+        model.toggle_flag(TrackFlag::Mute, ids[0], FlagScope::Track, false);
         assert_eq!(heard(&model, &ids), [false, true, true]);
-        model.toggle_flag(TrackFlag::Solo, ids[0], false, false);
+        model.toggle_flag(TrackFlag::Solo, ids[0], FlagScope::Track, false);
         assert_eq!(heard(&model, &ids), [true, false, false], "solo wins");
         // A hidden solo does not count, and hidden tracks are silent.
         model.tracks.set_track_visibility(ids[0], false);
@@ -589,37 +598,67 @@ mod tests {
         model.tracks.set_track_visibility(ids[2], false);
         assert_eq!(heard(&model, &ids), [false, true, false]);
         // Ctrl on M: mute only this one.
-        model.toggle_flag(TrackFlag::Mute, ids[1], false, true);
+        model.toggle_flag(TrackFlag::Mute, ids[1], FlagScope::Track, true);
         let mutes: Vec<bool> = ids
             .iter()
             .map(|&id| model.tracks.get_track(id).unwrap().mute)
             .collect();
         assert_eq!(mutes, [false, true, false]);
-        model.toggle_flag(TrackFlag::Mute, ids[1], false, true);
+        model.toggle_flag(TrackFlag::Mute, ids[1], FlagScope::Track, true);
         assert!(model.tracks.tracks.values().all(|t| !t.mute), "again: off");
     }
 
     #[test]
-    fn shift_applies_to_the_file_and_ctrl_solo_is_exclusive() {
-        let (mut model, ids) = three_tracks("shift_applies_to_the_file_and_ctrl_solo_is_exclusive");
-        model.toggle_flag(TrackFlag::Mute, ids[1], true, false);
+    fn shift_applies_to_the_group_and_ctrl_solo_is_exclusive() {
+        let (mut model, ids) =
+            three_tracks("shift_applies_to_the_group_and_ctrl_solo_is_exclusive");
+        model.toggle_flag(TrackFlag::Mute, ids[1], FlagScope::Group, false);
         assert_eq!(heard(&model, &ids), [false, false, true]);
-        model.toggle_flag(TrackFlag::Mute, ids[0], true, false);
+        model.toggle_flag(TrackFlag::Mute, ids[0], FlagScope::Group, false);
         assert_eq!(heard(&model, &ids), [true, true, true]);
-        model.toggle_flag(TrackFlag::Solo, ids[2], false, false);
-        model.toggle_flag(TrackFlag::Solo, ids[0], true, true);
+        model.toggle_flag(TrackFlag::Solo, ids[2], FlagScope::Track, false);
+        model.toggle_flag(TrackFlag::Solo, ids[0], FlagScope::Group, true);
         let solos: Vec<bool> = ids
             .iter()
             .map(|&id| model.tracks.get_track(id).unwrap().solo)
             .collect();
         assert_eq!(solos, [true, true, false], "exclusive: only the file");
-        model.toggle_flag(TrackFlag::Solo, ids[0], true, true);
+        model.toggle_flag(TrackFlag::Solo, ids[0], FlagScope::Group, true);
         assert!(model.tracks.tracks.values().all(|t| !t.solo), "again: off");
         // The play request carries audibility.
-        model.toggle_flag(TrackFlag::Mute, ids[2], false, false);
+        model.toggle_flag(TrackFlag::Mute, ids[2], FlagScope::Track, false);
         let request = model.play_request().unwrap();
         let audible: Vec<bool> = request.tracks.iter().map(|t| t.audible).collect();
         assert_eq!(audible, [true, true, false]);
+    }
+
+    #[test]
+    fn every_track_is_in_one_group_and_fileless_tracks_are_in_other() {
+        let (mut model, ids) =
+            three_tracks("every_track_is_in_one_group_and_fileless_tracks_are_in_other");
+        let files = model.files.order().to_vec();
+        assert_eq!(
+            model.groups(),
+            [GroupId::File(files[0]), GroupId::File(files[1])],
+            "Other is left out while empty"
+        );
+        assert_eq!(model.group_track_ids(GroupId::File(files[0])), ids[..2]);
+
+        // A track without a file, as a diff track is.
+        let buffer = crate::model::test_support::add_buffer(&mut model);
+        let config = model.user_config.track.clone();
+        let other = model
+            .tracks
+            .add_track_to_end(buffer, 48_000, &config)
+            .unwrap();
+        assert_eq!(model.group_of(other), GroupId::Other);
+        assert_eq!(model.groups().last(), Some(&GroupId::Other));
+
+        // File scope on a fileless track falls back to its group.
+        model.toggle_flag(TrackFlag::Mute, other, FlagScope::File, false);
+        assert!(model.tracks.get_track(other).unwrap().mute);
+        model.toggle_flag(TrackFlag::Mute, ids[0], FlagScope::File, false);
+        assert_eq!(heard(&model, &ids), [false, false, true]);
     }
 
     #[test]
@@ -650,11 +689,11 @@ mod tests {
         let mono = |model: &Model| -> Vec<bool> {
             ids.iter().map(|&id| model.is_track_mono(id)).collect()
         };
-        model.toggle_flag(TrackFlag::Mono, ids[2], false, false);
+        model.toggle_flag(TrackFlag::Mono, ids[2], FlagScope::Track, false);
         assert_eq!(mono(&model), [false, false, true]);
-        model.toggle_flag(TrackFlag::Mono, ids[0], true, false);
+        model.toggle_flag(TrackFlag::Mono, ids[0], FlagScope::Group, false);
         assert_eq!(mono(&model), [true, true, true]);
-        model.toggle_flag(TrackFlag::Mono, ids[0], false, true);
+        model.toggle_flag(TrackFlag::Mono, ids[0], FlagScope::Track, true);
         assert_eq!(mono(&model), [true, false, false], "Ctrl: only this");
         model.user_config.playback.all_mono = true;
         assert_eq!(mono(&model), [true, true, true]);

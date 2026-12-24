@@ -72,6 +72,14 @@ pub enum TrackFlag {
     Solo,
 }
 
+/// Which tracks a ◎ M S click changes: the clicked track, all tracks of its group, or of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagScope {
+    Track,
+    Group,
+    File,
+}
+
 impl TrackFlag {
     pub fn get(self, track: &Track) -> bool {
         match self {

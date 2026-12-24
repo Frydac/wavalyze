@@ -11,6 +11,7 @@ pub mod action;
 pub mod config;
 pub mod demo;
 pub mod diff_pairing;
+pub mod groups;
 pub mod hover_info;
 pub mod jobs;
 pub mod pending_drop;

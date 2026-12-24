@@ -1,9 +1,10 @@
-//! Play-as-mono, mute and solo buttons (◎ M S), for a track and for all tracks of a file.
+//! Play-as-mono, mute and solo buttons (◎ M S), for a track and for all tracks of a group or file.
 
 use crate::{
     model::{
         Action, Model,
-        track::{TrackFlag, TrackId},
+        groups::GroupId,
+        track::{FlagScope, TrackFlag, TrackId},
     },
     wav::file::FileId,
 };
@@ -36,22 +37,27 @@ impl FlagState {
     }
 }
 
+const SHIFT_NOTE: &str = "\n• Shift+click: all tracks of its group (its file, or Other)";
+
 /// What the buttons act on.
 #[derive(Debug, Clone, Copy)]
 pub enum Target {
     Track(TrackId),
+    /// All tracks of a group.
+    Group(GroupId),
     /// All tracks of a file.
     File(FileId),
 }
 
 /// Add ◎ M S, in that order. Call in a right-to-left layout: they are added S first.
 ///
-/// All three work alike. Click: toggle (a file: all its tracks, as Shift on a track does).
-/// Shift+click on a track: all tracks of its file. Ctrl+click: only these (off on all other
+/// All three work alike. Click: toggle (a group or file: all its tracks).
+/// Shift+click on a track: all tracks of its group. Ctrl+click: only these (off on all other
 /// tracks), or off again when they already were the only ones.
 pub fn buttons(ui: &mut egui::Ui, model: &mut Model, target: Target) {
     let tracks = match target {
         Target::Track(id) => vec![id],
+        Target::Group(group) => model.group_track_ids(group),
         Target::File(file_id) => model.file_track_ids(file_id),
     };
     if tracks
@@ -61,13 +67,11 @@ pub fn buttons(ui: &mut egui::Ui, model: &mut Model, target: Target) {
         return;
     }
     let modifiers = ui.input(|i| i.modifiers);
-    let (whole_file, what, shift_note) = match target {
-        Target::Track(_) => (
-            modifiers.shift,
-            "this track",
-            "\n• Shift+click: all tracks of this file",
-        ),
-        Target::File(_) => (true, "all tracks of this file", ""),
+    let (scope, what, shift_note) = match target {
+        Target::Track(_) if modifiers.shift => (FlagScope::Group, "this track", SHIFT_NOTE),
+        Target::Track(_) => (FlagScope::Track, "this track", SHIFT_NOTE),
+        Target::Group(_) => (FlagScope::Group, "all tracks of this group", ""),
+        Target::File(_) => (FlagScope::File, "all tracks of this file", ""),
     };
     let mut notes = String::new();
     if let Target::Track(id) = target
@@ -110,7 +114,7 @@ pub fn buttons(ui: &mut egui::Ui, model: &mut Model, target: Target) {
             model.actions.push(Action::ToggleTrackFlag {
                 flag,
                 track_id,
-                whole_file,
+                scope,
                 exclusive: modifiers.command,
             });
         }

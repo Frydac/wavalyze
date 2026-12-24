@@ -10,7 +10,7 @@ use crate::{
         hover_info::HoverInfoE,
         jobs,
         selection_info::SelectionInfoE,
-        track::{TrackFlag, TrackId},
+        track::{FlagScope, TrackFlag, TrackId},
         track_selection::TrackSelectionMode,
     },
     wav,
@@ -226,11 +226,12 @@ pub enum Action {
     SetTestOutput(Option<usize>),
     /// Pause, or play all tracks from the play cursor.
     TogglePlayback,
-    /// Toggle ◎, M or S of a track, or of all tracks of its file; `exclusive`: only these.
+    /// Toggle ◎, M or S of a track, or of all tracks of its group or file; `exclusive`: only
+    /// these.
     ToggleTrackFlag {
         flag: TrackFlag,
         track_id: TrackId,
-        whole_file: bool,
+        scope: FlagScope,
         exclusive: bool,
     },
     /// Set the play cursor (timeline seconds), where the next play starts.
@@ -470,9 +471,9 @@ impl Action {
             Action::ToggleTrackFlag {
                 flag,
                 track_id,
-                whole_file,
+                scope,
                 exclusive,
-            } => model.toggle_flag(flag, track_id, whole_file, exclusive),
+            } => model.toggle_flag(flag, track_id, scope, exclusive),
             Action::TogglePlayback => {
                 // Logged, not returned, for the same reason as the test signal.
                 if let Err(e) = model.toggle_playback() {

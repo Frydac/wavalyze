@@ -1,0 +1,79 @@
+//! Left-panel "Groups" tab: every group with its ◎ M S and its tracks. Every track is in exactly
+//! one group: its file's, else Other.
+
+use crate::{
+    model::{Model, groups::GroupId},
+    view::{track, util::add_row_label},
+};
+
+pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
+    ui.add_space(5.0);
+    ui.heading("Groups");
+    ui.add_space(5.0);
+
+    let groups = model.groups();
+    if groups.is_empty() {
+        ui.label("No tracks");
+        return;
+    }
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for group in groups {
+            ui.push_id(("group", group), |ui| group_row(ui, model, group));
+        }
+    });
+}
+
+fn group_row(ui: &mut egui::Ui, model: &mut Model, group: GroupId) {
+    let track_ids = model.group_track_ids(group);
+    let id = ui.make_persistent_id("group_header");
+    ui.add_space(4.0);
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+        .show_header(ui, |ui| {
+            if let Some(accent) = accent(model, group) {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, accent);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                super::mute_solo::buttons(ui, model, super::mute_solo::Target::Group(group));
+                let name = group_name(model, group);
+                add_row_label(ui, format!("{name}  ({})", track_ids.len()))
+                    .on_hover_text(group_hover(group));
+            });
+        })
+        .body(|ui| {
+            for track_id in track_ids {
+                let label = add_row_label(ui, track::track_label(model, track_id));
+                if let Some(hover_info) = track::header_hover_info(model, track_id) {
+                    label.on_hover_ui(move |ui| hover_info.show(ui, track_id));
+                }
+            }
+        });
+}
+
+pub fn group_name(model: &Model, group: GroupId) -> String {
+    match group {
+        GroupId::File(file_id) => model
+            .files
+            .get(file_id)
+            .map(super::file::file_title)
+            .unwrap_or_default(),
+        GroupId::Other => "Other".to_owned(),
+    }
+}
+
+fn group_hover(group: GroupId) -> &'static str {
+    match group {
+        GroupId::File(_) => "The tracks of this file",
+        GroupId::Other => "Tracks in no other group, such as diff tracks",
+    }
+}
+
+/// The file colour of a file group.
+fn accent(model: &Model, group: GroupId) -> Option<egui::Color32> {
+    match group {
+        GroupId::File(file_id) => model.files.color(file_id),
+        GroupId::Other => None,
+    }
+}

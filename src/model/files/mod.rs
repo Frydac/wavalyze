@@ -109,6 +109,13 @@ impl Files {
         self.entries.iter()
     }
 
+    /// The file a buffer belongs to.
+    pub fn file_id_for_buffer(&self, buffer_id: audio::BufferId) -> Option<FileId> {
+        self.iter()
+            .find(|(_, file)| file.get_channel(buffer_id).is_some())
+            .map(|(file_id, _)| file_id)
+    }
+
     /// Resolve a buffer to the file/channel it belongs to. Used by diff tracks, whose own
     /// `single.buffer_id` is the computed diff buffer (not in any file), to describe their sources.
     pub fn channel_for_buffer(

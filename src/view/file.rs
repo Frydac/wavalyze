@@ -407,7 +407,7 @@ fn channel_rows(model: &Model, file: &wav::file::File) -> Vec<ChannelRow> {
         .collect()
 }
 
-fn file_title(file: &wav::file::File) -> String {
+pub(super) fn file_title(file: &wav::file::File) -> String {
     file.path
         .as_ref()
         .and_then(|path| path.file_name())

@@ -15,6 +15,7 @@ pub mod file;
 mod file_loader;
 pub mod fps;
 pub mod grid;
+pub mod groups;
 pub mod jobs;
 mod mute_solo;
 mod overview;
@@ -46,6 +47,7 @@ enum LeftPanelTab {
     #[default]
     Files,
     Tracks,
+    Groups,
 }
 
 /// Which tab the right side panel currently shows.
@@ -306,11 +308,13 @@ impl View {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.left_panel_tab, LeftPanelTab::Files, "Files");
                     ui.selectable_value(&mut self.left_panel_tab, LeftPanelTab::Tracks, "Tracks");
+                    ui.selectable_value(&mut self.left_panel_tab, LeftPanelTab::Groups, "Groups");
                 });
                 ui.separator();
                 match self.left_panel_tab {
                     LeftPanelTab::Files => file::ui(ui, &mut self.model),
                     LeftPanelTab::Tracks => tracks_panel::ui(ui, &mut self.model),
+                    LeftPanelTab::Groups => groups::ui(ui, &mut self.model),
                 }
             });
     }
