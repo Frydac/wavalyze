@@ -14,6 +14,10 @@ pub struct App {
 
     #[allow(dead_code)]
     args: Option<Args>,
+
+    /// The socket later `wavalyze --reuse` calls send their files to; kept to remove it on exit.
+    #[cfg(not(target_arch = "wasm32"))]
+    _listener: Option<crate::instance::Listener>,
 }
 
 impl Default for App {
@@ -22,6 +26,8 @@ impl Default for App {
         Self {
             view: view::View::new(model, TracingCollector::default()),
             args: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            _listener: None,
         }
     }
 }
@@ -40,8 +46,12 @@ impl eframe::App for App {
 }
 
 fn handle_cli_arguments(model: &mut model::Model, args: &Args) {
+    let mode = args.open_mode();
     let mut open_files = |files: &[ReadConfig]| {
-        model.actions.push(Action::OpenFilePaths(files.to_vec()));
+        model.actions.push(Action::OpenCommandLineFiles {
+            files: files.to_vec(),
+            mode,
+        });
     };
     match args.command {
         None => {
@@ -66,7 +76,9 @@ fn handle_cli_arguments(model: &mut model::Model, args: &Args) {
 
 impl App {
     pub fn new_native(
-        _cc: &eframe::CreationContext<'_>,
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] cc: &eframe::CreationContext<
+            '_,
+        >,
         args: Args,
         user_config: model::Config,
         tracing_collector: TracingCollector,
@@ -75,9 +87,26 @@ impl App {
 
         handle_cli_arguments(&mut model, &args);
 
+        // Files from later `wavalyze --reuse` calls.
+        #[cfg(not(target_arch = "wasm32"))]
+        let actions_tx = model.actions_tx.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let ctx = cc.egui_ctx.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let listener = crate::instance::listen(move |message| {
+            tracing::info!("{} files from another wavalyze call", message.files.len());
+            let _ = actions_tx.send(Action::OpenCommandLineFiles {
+                files: message.files,
+                mode: message.mode,
+            });
+            ctx.request_repaint();
+        });
+
         Self {
             view: view::View::new(model, tracing_collector),
             args: Some(args),
+            #[cfg(not(target_arch = "wasm32"))]
+            _listener: listener,
         }
     }
 
@@ -91,6 +120,8 @@ impl App {
         Self {
             view: view::View::new(model, tracing_collector),
             args: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            _listener: None,
         }
     }
 }

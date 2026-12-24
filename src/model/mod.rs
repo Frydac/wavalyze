@@ -93,6 +93,8 @@ pub struct Model {
     /// Open batch of each running load job, handed to the file when it is integrated (a loaded
     /// file's `load_id` is its job id). See `Files::open_batch`.
     open_batch_jobs: std::collections::HashMap<jobs::JobId, u64>,
+    /// Load jobs to play once done, see [`Self::autoplay_when_loaded`].
+    autoplay_jobs: Option<Vec<jobs::JobId>>,
     last_open_batch: u64,
 }
 
@@ -118,6 +120,7 @@ impl Default for Model {
             playback: crate::playback::Playback::default(),
             transport: crate::playback::Transport::default(),
             open_batch_jobs: Default::default(),
+            autoplay_jobs: None,
             last_open_batch: 0,
         }
     }
@@ -274,6 +277,7 @@ impl Model {
         for action in actions {
             action.process(self)?;
         }
+        self.autoplay_when_loaded();
         Ok(())
     }
 }

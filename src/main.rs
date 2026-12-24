@@ -10,6 +10,25 @@ fn main() -> anyhow::Result<()> {
     let args = wavalyze::args::Args::parse();
     let tracing_collector = log::init_tracing(args.log_level.as_deref())?;
     let user_config = model::Config::load_from_storage_or_default();
+
+    // Hand the files to the running wavalyze, if asked and there is one.
+    if args.reuse_instance(user_config.opening.reuse_instance)
+        && let Some(files) = args.files_to_open()
+        && !files.is_empty()
+    {
+        let message = wavalyze::instance::OpenMessage {
+            mode: args.open_mode(),
+            files: files.to_vec(),
+        };
+        match wavalyze::instance::send_to_running(&message) {
+            Ok(true) => {
+                tracing::info!("Sent {} files to the running wavalyze", files.len());
+                return Ok(());
+            }
+            Ok(false) => tracing::info!("No running wavalyze: starting one"),
+            Err(e) => tracing::warn!("Sending the files to the running wavalyze: {e:#}"),
+        }
+    }
     let eframe_native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 720.0])

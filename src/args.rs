@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::{
     audio::sample,
+    model::config::OpenMode,
     wav::{self, ReadConfig},
 };
 
@@ -17,6 +18,9 @@ pub struct Args {
     /// Examples: "error", "warn", "info", "debug", "trace"
     #[arg(long, global = true)]
     pub log_level: Option<String>,
+
+    #[command(flatten)]
+    pub open: OpenArgs,
 
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -33,6 +37,52 @@ pub struct Args {
         default_value = None
     )]
     pub files: Vec<ReadConfig>,
+}
+
+/// How to open the files; each overrides its setting.
+#[derive(clap::Args, Debug, Default, PartialEq)]
+pub struct OpenArgs {
+    /// Add the files to the open ones.
+    #[arg(long, global = true, conflicts_with = "replace")]
+    pub add: bool,
+    /// Close the open files first.
+    #[arg(long, global = true)]
+    pub replace: bool,
+    /// Open the files in the running wavalyze, if there is one (Linux and macOS).
+    #[arg(long, global = true, conflicts_with = "new")]
+    pub reuse: bool,
+    /// Open the files in a new wavalyze.
+    #[arg(long, global = true)]
+    pub new: bool,
+}
+
+impl Args {
+    /// The open mode the options ask for; `None`: the setting's.
+    pub fn open_mode(&self) -> Option<OpenMode> {
+        match (self.open.add, self.open.replace) {
+            (true, _) => Some(OpenMode::Add),
+            (_, true) => Some(OpenMode::Replace),
+            _ => None,
+        }
+    }
+
+    /// Whether to open in the running instance: the options, else the setting.
+    pub fn reuse_instance(&self, setting: bool) -> bool {
+        match (self.open.reuse, self.open.new) {
+            (true, _) => true,
+            (_, true) => false,
+            _ => setting,
+        }
+    }
+
+    /// The files to open, plain or with `open`; `None` for `diff`.
+    pub fn files_to_open(&self) -> Option<&[ReadConfig]> {
+        match &self.command {
+            None => Some(&self.files),
+            Some(Commands::Open { files }) => Some(files),
+            Some(Commands::Diff { .. }) => None,
+        }
+    }
 }
 
 #[derive(Subcommand, Debug, PartialEq)]
@@ -101,6 +151,28 @@ fn parse_channel_ixs(s: &str) -> Result<Vec<wav::ChIx>> {
 
 fn parse_sample_ix_offset(s: &str) -> Result<sample::Ix> {
     s.parse().map_err(|e| anyhow!("Invalid sample offset: {e}"))
+}
+
+impl ReadConfig {
+    /// The command line argument that parses back to this config (`FILE[:CH_IXS][:RANGE]
+    /// [:o=OFFSET]`), with `filepath` as given. The channel interpretation is not included.
+    pub fn to_arg(&self) -> String {
+        let mut arg = self.filepath.to_string_lossy().into_owned();
+        if let Some(ch_ixs) = &self.ch_ixs {
+            let ixs: Vec<String> = ch_ixs.iter().map(ToString::to_string).collect();
+            arg.push(':');
+            arg.push_str(&ixs.join(","));
+        }
+        let range = &self.sample_range;
+        if range.start.is_some() || range.end.is_some() {
+            let bound = |b: Option<sample::Ix>| b.map(|b| b.to_string()).unwrap_or_default();
+            arg.push_str(&format!(":{}-{}", bound(range.start), bound(range.end)));
+        }
+        if self.sample_ix_offset != 0 {
+            arg.push_str(&format!(":o={}", self.sample_ix_offset));
+        }
+        arg
+    }
 }
 
 impl std::str::FromStr for ReadConfig {
@@ -173,6 +245,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -192,6 +265,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -211,6 +285,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -234,6 +309,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -257,6 +333,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -280,6 +357,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -303,6 +381,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -326,6 +405,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),
@@ -366,6 +446,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: Some(Commands::Open {
                     files: vec![
                         ReadConfig {
@@ -399,6 +480,7 @@ mod tests {
             args,
             Args {
                 log_level: None,
+                open: OpenArgs::default(),
                 command: Some(Commands::Diff {
                     file1: ReadConfig {
                         channel_interpretation: Default::default(),
@@ -439,12 +521,27 @@ mod tests {
     }
 
     #[test]
+    fn open_options_and_read_configs_round_trip() {
+        let args = Args::parse_from(["wavalyze", "--replace", "--reuse", "a.wav:0,2:10-:o=-3"]);
+        assert_eq!(args.open_mode(), Some(OpenMode::Replace));
+        assert!(args.reuse_instance(false));
+        let file = &args.files_to_open().unwrap()[0];
+        assert_eq!(file.to_arg(), "a.wav:0,2:10-:o=-3");
+        assert_eq!(file.to_arg().parse::<ReadConfig>().unwrap(), *file);
+        let args = Args::parse_from(["wavalyze", "open", "--new", "b.wav"]);
+        assert_eq!(args.open_mode(), None);
+        assert!(!args.reuse_instance(true));
+        assert!(Args::try_parse_from(["wavalyze", "--add", "--replace", "a.wav"]).is_err());
+    }
+
+    #[test]
     fn test_log_level_flag() {
         let args = Args::parse_from(["wavalyze", "--log-level", "debug", "song.wav"]);
         assert_eq!(
             args,
             Args {
                 log_level: Some("debug".to_string()),
+                open: OpenArgs::default(),
                 command: None,
                 files: vec![ReadConfig {
                     channel_interpretation: Default::default(),

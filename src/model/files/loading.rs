@@ -2,7 +2,7 @@
 //! [`wav::read::LoadedFile`] into buffers/tracks/files, and spawning background load jobs.
 
 use crate::audio::thumbnail::ThumbnailE;
-use crate::model::{Model, jobs};
+use crate::model::{Model, config::OpenMode, jobs};
 use crate::wav::{self, file::FileId};
 use anyhow::Result;
 use tracing::{info, trace};
@@ -97,8 +97,27 @@ impl Model {
         })
     }
 
-    /// Load several WAV byte sources opened together (one picker choice or drop).
+    /// Before opening files: with [`OpenMode::Replace`], stop playing and close the open files;
+    /// the play cursor goes back to 0 and the loop region is cleared.
+    fn prepare_open(&mut self, mode: OpenMode, nr_files: usize) {
+        if mode != OpenMode::Replace || nr_files == 0 {
+            return;
+        }
+        if self.playback.is_playing()
+            && let Err(e) = self.playback.pause()
+        {
+            tracing::warn!("Playback: {e:#}");
+        }
+        self.close_all();
+        self.autoplay_jobs = None;
+        self.transport.play_cursor = 0.0;
+        self.transport.loop_region = None;
+    }
+
+    /// Load several WAV byte sources opened together (one picker choice or drop), adding to or
+    /// replacing the open files as the settings say.
     pub fn open_files_bytes(&mut self, configs: Vec<wav::ReadConfigBytes>) {
+        self.prepare_open(self.user_config.opening.mode, configs.len());
         let batch = self.new_open_batch(configs.len());
         for config in configs {
             let job_id = self.start_load_wav_job(config);
@@ -108,15 +127,69 @@ impl Model {
         }
     }
 
-    /// Load several WAV files opened together (one picker choice, drop or command line).
+    /// Open files from the command line (at start, or sent by a later `wavalyze` call): `mode`
+    /// overrides the setting; they play once loaded when the setting says so.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_file_paths(&mut self, configs: Vec<wav::ReadConfig>) {
+    pub fn open_command_line_files(
+        &mut self,
+        configs: Vec<wav::ReadConfig>,
+        mode: Option<OpenMode>,
+    ) {
+        let opening = &self.user_config.opening;
+        let mode = mode.unwrap_or(opening.mode);
+        let play = opening.play_command_line;
+        let job_ids = self.open_file_paths(configs, mode);
+        if play {
+            self.autoplay_jobs = Some(job_ids);
+        }
+    }
+
+    /// Load several WAV files opened together (one picker choice, drop or command line), adding
+    /// to or replacing the open files. Returns the load jobs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_file_paths(
+        &mut self,
+        configs: Vec<wav::ReadConfig>,
+        mode: OpenMode,
+    ) -> Vec<jobs::JobId> {
+        self.prepare_open(mode, configs.len());
         let batch = self.new_open_batch(configs.len());
+        let mut job_ids = Vec::new();
         for config in configs {
             let job_id = self.start_load_wav_path_job(config);
             if let Some(batch) = batch {
                 self.open_batch_jobs.insert(job_id, batch);
             }
+            job_ids.push(job_id);
+        }
+        job_ids
+    }
+
+    /// Once all `autoplay_jobs` are done (loaded or failed): play when the open files form one
+    /// group (one file or one bed).
+    pub(crate) fn autoplay_when_loaded(&mut self) {
+        let Some(job_ids) = &self.autoplay_jobs else {
+            return;
+        };
+        if job_ids.iter().any(|id| self.job_mgr.is_running(*id)) {
+            return;
+        }
+        self.autoplay_jobs = None;
+        let groups = self.groups();
+        if groups.len() != 1 {
+            info!(
+                "Autoplay: the files form {} groups, not playing",
+                groups.len()
+            );
+            return;
+        }
+        // Play from the play cursor whatever the engine reports: after a replace it may still be
+        // fading out the old files, and a toggle would then pause instead of play.
+        info!("Autoplay");
+        match self.play_from(self.transport.play_cursor) {
+            Ok(Some(start)) => self.transport.play_cursor = start,
+            Ok(None) => {}
+            Err(e) => tracing::warn!("Autoplay: {e:#}"),
         }
     }
 

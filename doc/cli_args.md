@@ -142,6 +142,36 @@ RUST_LOG=trace wavalyze song.wav
 RUST_LOG=wavalyze=trace,eframe=debug wavalyze song.wav
 ```
 
+### `--add`, `--replace`
+
+Add the files to the ones already open, or close those first. Without either, Settings > General >
+Opening files > Open files decides (default: add). The setting also applies to the file dialog
+and to dropped files. Replace also stops playback, puts the play cursor at 0 and clears the loop
+region.
+
+### `--reuse`, `--new`
+
+`--reuse` opens the files in the wavalyze that is already running and exits at once; when none
+is running, it starts one. `--new` always starts a new wavalyze. Without either, Settings >
+General > Opening files > Command line "Open in the running wavalyze" decides (default: off).
+Only plain files and `open` are sent; `diff` always starts a new wavalyze. Linux and macOS only:
+the first wavalyze listens on a socket in `$XDG_RUNTIME_DIR` (else the temp folder).
+
+Files from the command line play once loaded when Settings > General > Opening files >
+"Play the files" is on and they form one group: one file, or one bed of mono files (see
+[playback](playback.md#groups)). This applies both at start and to files sent with `--reuse`.
+
+For example, to listen to WAV files while browsing them in [yazi](https://yazi-rs.github.io/),
+one wavalyze window at a time, add to `yazi.toml`:
+
+```toml
+[opener]
+wavalyze = [{ run = 'wavalyze --reuse --replace "$@"', orphan = true, desc = "wavalyze" }]
+
+[open]
+prepend_rules = [{ name = "*.wav", use = "wavalyze" }]
+```
+
 ## Examples
 
 ### Open a stereo file and view only the left channel

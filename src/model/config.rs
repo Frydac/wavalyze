@@ -44,6 +44,29 @@ pub struct Config {
     pub view: ViewConfig,
     pub colors: ColorPaletteSet,
     pub playback: crate::playback::PlaybackConfig,
+    pub opening: OpeningConfig,
+}
+
+/// What opening files does.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct OpeningConfig {
+    /// With the files already open (any way of opening; the command line can override it).
+    pub mode: OpenMode,
+    /// Files from the command line open in the running instance, if any (`--reuse` / `--new`
+    /// override it).
+    pub reuse_instance: bool,
+    /// Play files from the command line once loaded, when they form one group.
+    pub play_command_line: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum OpenMode {
+    /// Add them to the open files.
+    #[default]
+    Add,
+    /// Close the open files first.
+    Replace,
 }
 
 fn default_true() -> bool {
@@ -293,6 +316,7 @@ impl Default for Config {
             view: ViewConfig::default(),
             colors: ColorPaletteSet::default(),
             playback: crate::playback::PlaybackConfig::default(),
+            opening: OpeningConfig::default(),
         }
     }
 }

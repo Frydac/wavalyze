@@ -59,6 +59,45 @@ pub(crate) fn grid(id: &str, columns: usize) -> egui::Grid {
 }
 
 pub fn show_general(ui: &mut egui::Ui, config: &mut model::Config) {
+    section(ui, "Opening files", |ui| {
+        use crate::model::config::OpenMode;
+        let opening = &mut config.opening;
+        grid("opening_grid", 2).show(ui, |ui| {
+            ui.label("Open files").on_hover_text(
+                "What opening files does (file dialog, drop, command line) with the files \
+                 already open. The command line options --add and --replace override it.",
+            );
+            let label = |mode: OpenMode| match mode {
+                OpenMode::Add => "Add to the open files",
+                OpenMode::Replace => "Replace the open files",
+            };
+            egui::ComboBox::from_id_salt("opening_mode")
+                .selected_text(label(opening.mode))
+                .show_ui(ui, |ui| {
+                    for mode in [OpenMode::Add, OpenMode::Replace] {
+                        ui.selectable_value(&mut opening.mode, mode, label(mode));
+                    }
+                });
+            ui.end_row();
+
+            ui.label("Command line");
+            ui.checkbox(&mut opening.reuse_instance, "Open in the running wavalyze")
+                .on_hover_text(
+                    "Files given on the command line open in the wavalyze that is already \
+                     running, if there is one, instead of a new window. The command line options \
+                     --reuse and --new override it. Linux and macOS only.",
+                );
+            ui.end_row();
+
+            ui.label("");
+            ui.checkbox(&mut opening.play_command_line, "Play the files")
+                .on_hover_text(
+                    "Play the files given on the command line once loaded, when they form one \
+                     group: one file, or one bed of mono files.",
+                );
+            ui.end_row();
+        });
+    });
     section(ui, "Navigation (scroll wheel)", |ui| {
         let nav = &mut config.navigation;
         // label, factor, invert, what the axis controls (used for both column tooltips)

@@ -211,6 +211,11 @@ impl JobManager {
         job_id
     }
 
+    /// Whether the job is still running (not completed or failed).
+    pub fn is_running(&self, job_id: JobId) -> bool {
+        self.jobs.contains_key(&job_id)
+    }
+
     pub fn pending(&self) -> usize {
         self.jobs.len()
     }

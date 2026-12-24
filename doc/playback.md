@@ -53,6 +53,12 @@ use a second step. Settings > Playback > Seek step and Other seek step set them,
 of the length of all files, in seconds or in samples (at the rate most visible tracks have).
 Defaults: 1 s, and 10 % with Shift. Seeking stops at 0 and at the end of all files.
 
+### Play at start
+
+With Settings > General > Opening files > "Play the files", the files given on the command line
+play once loaded, when they form one group: one file, or one [bed](#groups) of mono files. This
+also holds for files sent to a running wavalyze, see [the command line](cli_args.md).
+
 With Settings > Playback > View "Follow playhead" (on by default), the view pages along when the
 playhead leaves it.
 

@@ -35,9 +35,18 @@ pub enum Action {
     /// Load WAV bytes opened together (browser picker or drop, no disk access), as
     /// [`Action::OpenFilePaths`].
     OpenFilesBytes(Vec<wav::ReadConfigBytes>),
+    /// Open files from the command line, at start or sent by a later `wavalyze` call: `mode`
+    /// overrides the setting, and they play once loaded when the setting says so.
+    OpenCommandLineFiles {
+        files: Vec<wav::ReadConfig>,
+        mode: Option<crate::model::config::OpenMode>,
+    },
     /// Move the play cursor back or forward by the seek step (`other_step`: the second one);
     /// while playing, playback jumps there.
-    Seek { forward: bool, other_step: bool },
+    Seek {
+        forward: bool,
+        other_step: bool,
+    },
     /// Integrate a fully-loaded WAV file into the model. Pushed by background load jobs on success.
     IntegrateLoadedFile {
         generation: u64,
@@ -331,7 +340,10 @@ impl Action {
             }
             Action::OpenFilePaths(configs) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                model.open_file_paths(configs);
+                {
+                    let mode = model.user_config.opening.mode;
+                    model.open_file_paths(configs, mode);
+                }
                 #[cfg(target_arch = "wasm32")]
                 {
                     let _ = configs;
@@ -343,6 +355,15 @@ impl Action {
                 forward,
                 other_step,
             } => model.seek(forward, other_step),
+            Action::OpenCommandLineFiles { files, mode } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                model.open_command_line_files(files, mode);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (files, mode);
+                    tracing::warn!("Action::OpenCommandLineFiles ignored on wasm");
+                }
+            }
             Action::OpenDiffFilePaths { file_a, file_b } => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {

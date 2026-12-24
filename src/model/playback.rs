@@ -245,7 +245,7 @@ impl Model {
     /// its start ([`start_position`]). Loop off: play starts at `wanted` (0 past the end), and the
     /// selection only stops playback at its end when `wanted` is inside it. Returns the start
     /// used, or `None` when there is nothing to play.
-    fn play_from(&mut self, wanted: f64) -> Result<Option<f64>> {
+    pub(crate) fn play_from(&mut self, wanted: f64) -> Result<Option<f64>> {
         let Some(request) = self.play_request() else {
             tracing::info!("Nothing to play");
             return Ok(None);

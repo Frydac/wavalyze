@@ -9,6 +9,8 @@ pub mod app;
 pub mod args;
 pub mod audio;
 pub mod generator;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod instance;
 pub mod log;
 pub mod math;
 pub mod model;
