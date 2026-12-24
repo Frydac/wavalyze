@@ -1,4 +1,4 @@
-//! Left-panel "Groups" tab: every group with its ◎ M S and its tracks. Every track is in exactly
+//! Left-panel "Groups" tab: every group with its A/B tag, ◎ M S and its tracks. Every track is in exactly
 //! one group: its file's, else Other.
 
 use crate::{
@@ -37,6 +37,7 @@ fn group_row(ui: &mut egui::Ui, model: &mut Model, group: GroupId) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 super::mute_solo::buttons(ui, model, super::mute_solo::Target::Group(group));
+                super::mute_solo::ab_tag(ui, model, super::mute_solo::Target::Group(group));
                 let name = group_name(model, group);
                 add_row_label(ui, format!("{name}  ({})", track_ids.len()))
                     .on_hover_text(group_hover(group));

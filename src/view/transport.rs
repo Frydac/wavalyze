@@ -1,9 +1,10 @@
-//! Transport bar above the tool bar: play/pause, loop, time, master gain and clip light. Icons
+//! Transport bar above the tool bar: play/pause, loop, mono, A/B, time, master gain and clip
+//! light. Icons
 //! come from egui's built-in emoji fonts.
 
 use crate::{
     model::{Action, Model},
-    playback::Playback,
+    playback::{AbSide, Playback},
 };
 
 const CLIP_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 40, 40);
@@ -57,6 +58,8 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     {
         model.actions.push(Action::ToggleAllMono);
     }
+    ui.separator();
+    ab_switch(ui, model);
 
     let (seconds, what) = match model.playhead() {
         Some(playhead) => (playhead, "Playhead"),
@@ -131,6 +134,47 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
 }
 
 /// `m:ss.mmm`, with a minus sign before the timeline start.
+/// A/B: Off | A | B. Off: A/B changes nothing; A or B: only tracks on that side are heard.
+fn ab_switch(ui: &mut egui::Ui, model: &mut Model) {
+    let current = model.transport.ab;
+    let options = [
+        (
+            None,
+            "Off",
+            "A/B off: the A/B tags change nothing (Shift+B)",
+        ),
+        (
+            Some(AbSide::A),
+            "A",
+            "Hear only tracks on A (B switches sides). The first time, with no track on a side yet, \
+             the first group goes on A and the second on B.",
+        ),
+        (
+            Some(AbSide::B),
+            "B",
+            "Hear only tracks on B (B switches sides). The first time, with no track on a side yet, \
+             the first group goes on A and the second on B.",
+        ),
+    ];
+    for (side, text, hover) in options {
+        let selected = current == side;
+        let mut text = egui::RichText::new(text);
+        if selected && let Some(side) = side {
+            text = text
+                .color(egui::Color32::BLACK)
+                .background_color(super::mute_solo::side_color(side));
+        }
+        if ui
+            .selectable_label(selected, text)
+            .on_hover_text(hover)
+            .clicked()
+            && !selected
+        {
+            model.actions.push(Action::SetAb(side));
+        }
+    }
+}
+
 fn format_time(seconds: f64) -> String {
     let sign = if seconds < 0.0 { "-" } else { "" };
     let total_ms = (seconds.abs() * 1000.0).round() as u64;

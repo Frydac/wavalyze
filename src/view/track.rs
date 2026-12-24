@@ -469,7 +469,7 @@ fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, r
     }
 }
 
-/// ◎ M S, right-aligned on the top line of the track panel.
+/// A/B tag and ◎ M S, right-aligned on the top line of the track panel.
 fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {
     let mut ui = component_ui(
         ui,
@@ -480,6 +480,7 @@ fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: e
     );
     ui.spacing_mut().item_spacing = egui::Vec2::new(3.0, 3.0);
     super::mute_solo::buttons(&mut ui, model, super::mute_solo::Target::Track(track_id));
+    super::mute_solo::ab_tag(&mut ui, model, super::mute_solo::Target::Track(track_id));
 }
 
 fn ui_y_zoom_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {

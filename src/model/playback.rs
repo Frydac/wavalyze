@@ -7,16 +7,36 @@ use slotmap::{Key, KeyData};
 use crate::{
     model::{
         Model,
+        groups::GroupId,
         selection_info::SelectionInfoE,
-        track::{FlagScope, TrackFlag, TrackId},
+        track::{FlagScope, Track, TrackFlag, TrackId},
     },
-    playback::{PlayRequest, SourceState, TrackInput, start_position},
+    playback::{AbSide, PlayRequest, SourceState, TrackInput, start_position},
 };
 
 /// Whether a track is heard. Hidden tracks never are. When any visible track is soloed, the
 /// soloed ones are, also when muted (solo wins, as in Bitwig); otherwise the unmuted ones.
 pub fn is_heard(visible: bool, mute: bool, solo: bool, any_visible_solo: bool) -> bool {
     visible && if any_visible_solo { solo } else { !mute }
+}
+
+/// Who is heard: the A/B side and whether a solo counts. A/B on: only tracks on the heard side
+/// can be heard, and only their solos count; the other tracks keep their ◎ M S, without effect.
+#[derive(Debug, Clone, Copy)]
+struct Audibility {
+    ab: Option<AbSide>,
+    any_solo: bool,
+}
+
+impl Audibility {
+    fn on_heard_side(ab: Option<AbSide>, track: &Track) -> bool {
+        ab.is_none_or(|side| track.ab == Some(side))
+    }
+
+    fn heard(self, track: &Track) -> bool {
+        Self::on_heard_side(self.ab, track)
+            && is_heard(track.visible, track.mute, track.solo, self.any_solo)
+    }
 }
 
 /// The playback key of a track, see `TrackInput::key`.
@@ -29,19 +49,22 @@ fn key_track(key: u64) -> TrackId {
 }
 
 impl Model {
-    fn any_visible_solo(&self) -> bool {
-        self.tracks
+    fn audibility(&self) -> Audibility {
+        let ab = self.transport.ab;
+        let any_solo = self
+            .tracks
             .tracks
             .values()
-            .any(|track| track.visible && track.solo)
+            .any(|track| track.visible && track.solo && Audibility::on_heard_side(ab, track));
+        Audibility { ab, any_solo }
     }
 
-    /// Whether the track is heard when playing, see [`is_heard`].
+    /// Whether the track is heard when playing: [`is_heard`], and on the heard A/B side.
     pub fn is_track_audible(&self, track_id: TrackId) -> bool {
-        let any_solo = self.any_visible_solo();
+        let audibility = self.audibility();
         self.tracks
             .get_track(track_id)
-            .is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo))
+            .is_some_and(|t| audibility.heard(t))
     }
 
     /// The tracks of a file's channels (channels not loaded have none).
@@ -127,6 +150,40 @@ impl Model {
         }
     }
 
+    /// Set the heard A/B side, or switch A/B off with `None`. Switching on while no track is
+    /// assigned puts the first group on A and the second on B (never Other), so two files compare
+    /// right away.
+    pub fn set_ab(&mut self, side: Option<AbSide>) {
+        if side.is_some() && self.tracks.tracks.values().all(|t| t.ab.is_none()) {
+            let groups = self
+                .groups()
+                .into_iter()
+                .filter(|&group| group != GroupId::Other);
+            for (group, side) in groups.zip([AbSide::A, AbSide::B]) {
+                for id in self.group_track_ids(group) {
+                    if let Some(track) = self.tracks.get_track_mut(id) {
+                        track.ab = Some(side);
+                    }
+                }
+            }
+        }
+        self.transport.ab = side;
+    }
+
+    /// A/B off: switch on at A; on: switch to the other side.
+    pub fn toggle_ab(&mut self) {
+        self.set_ab(Some(self.transport.ab.map_or(AbSide::A, AbSide::other)));
+    }
+
+    /// Put the tracks `scope` reaches from `track_id` on an A/B side, or on none.
+    pub fn set_track_ab(&mut self, track_id: TrackId, scope: FlagScope, side: Option<AbSide>) {
+        for id in self.flag_targets(track_id, scope) {
+            if let Some(track) = self.tracks.get_track_mut(id) {
+                track.ab = side;
+            }
+        }
+    }
+
     /// Whether the track plays as mono: its own switch, or the global one.
     pub fn is_track_mono(&self, track_id: TrackId) -> bool {
         self.user_config.playback.all_mono
@@ -135,13 +192,13 @@ impl Model {
 
     /// Send the playing tracks' state (heard, mono) to the playback; it sends only changes.
     fn sync_source_states(&mut self) {
-        let any_solo = self.any_visible_solo();
+        let audibility = self.audibility();
         let all_mono = self.user_config.playback.all_mono;
         let tracks = &self.tracks;
         let result = self.playback.set_source_states(|key| {
             let track = tracks.get_track(key_track(key));
             SourceState {
-                audible: track.is_some_and(|t| is_heard(t.visible, t.mute, t.solo, any_solo)),
+                audible: track.is_some_and(|t| audibility.heard(t)),
                 mono: all_mono || track.is_some_and(|t| t.mono),
             }
         });
@@ -363,7 +420,7 @@ impl Model {
             .or_else(|| self.tracks.tracks_order.first().copied())?;
         let sample_rate = self.tracks.get_track(reference_id)?.sample_rate;
 
-        let any_solo = self.any_visible_solo();
+        let audibility = self.audibility();
         let mut tracks = Vec::new();
         for (track_ix, &id) in self.tracks.tracks_order.iter().enumerate() {
             let Some(track) = self.tracks.get_track(id) else {
@@ -397,7 +454,7 @@ impl Model {
                 offset: track.single.sample_ix_offset.round() as i64,
                 group,
                 key: track_key(id),
-                audible: is_heard(track.visible, track.mute, track.solo, any_solo),
+                audible: audibility.heard(track),
                 mono: self.user_config.playback.all_mono || track.mono,
             });
         }
@@ -658,6 +715,44 @@ mod tests {
         model.toggle_flag(TrackFlag::Mute, other, FlagScope::File, false);
         assert!(model.tracks.get_track(other).unwrap().mute);
         model.toggle_flag(TrackFlag::Mute, ids[0], FlagScope::File, false);
+        assert_eq!(heard(&model, &ids), [false, false, true]);
+    }
+
+    #[test]
+    fn ab_hears_one_side_and_only_its_solos_count() {
+        use crate::playback::AbSide;
+        let (mut model, ids) = three_tracks("ab_hears_one_side_and_only_its_solos_count");
+        // Off: A/B changes nothing.
+        assert_eq!(heard(&model, &ids), [true, true, true]);
+
+        // First switch on: the stereo file goes on A, the mono file on B.
+        model.toggle_ab();
+        assert_eq!(model.transport.ab, Some(AbSide::A));
+        let sides: Vec<_> = ids
+            .iter()
+            .map(|&id| model.tracks.get_track(id).unwrap().ab)
+            .collect();
+        assert_eq!(sides, [Some(AbSide::A), Some(AbSide::A), Some(AbSide::B)]);
+        assert_eq!(heard(&model, &ids), [true, true, false]);
+        model.toggle_ab();
+        assert_eq!(heard(&model, &ids), [false, false, true]);
+
+        // A solo on A has no effect while B plays, and works again on A.
+        model.toggle_flag(TrackFlag::Solo, ids[0], FlagScope::Track, false);
+        assert_eq!(heard(&model, &ids), [false, false, true]);
+        model.toggle_ab();
+        assert_eq!(heard(&model, &ids), [true, false, false]);
+
+        // A track on neither side is silent while A/B is on, and heard again when it is off.
+        model.toggle_flag(TrackFlag::Solo, ids[0], FlagScope::Track, false);
+        model.set_track_ab(ids[1], FlagScope::Track, None);
+        assert_eq!(heard(&model, &ids), [true, false, false]);
+        model.set_ab(None);
+        assert_eq!(heard(&model, &ids), [true, true, true]);
+
+        // Switching on again keeps the assignments.
+        model.set_ab(Some(AbSide::B));
+        assert_eq!(model.tracks.get_track(ids[1]).unwrap().ab, None);
         assert_eq!(heard(&model, &ids), [false, false, true]);
     }
 

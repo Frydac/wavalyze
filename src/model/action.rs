@@ -13,6 +13,7 @@ use crate::{
         track::{FlagScope, TrackFlag, TrackId},
         track_selection::TrackSelectionMode,
     },
+    playback::AbSide,
     wav,
     wav::file::FileId,
 };
@@ -234,6 +235,16 @@ pub enum Action {
         scope: FlagScope,
         exclusive: bool,
     },
+    /// Put the tracks `scope` reaches from a track on an A/B side, or on none.
+    SetTrackAb {
+        track_id: TrackId,
+        scope: FlagScope,
+        side: Option<AbSide>,
+    },
+    /// Hear A/B side `Some(side)`, or switch A/B off.
+    SetAb(Option<AbSide>),
+    /// A/B off: on at A; on: the other side.
+    ToggleAb,
     /// Set the play cursor (timeline seconds), where the next play starts.
     SetPlayCursor(f64),
     /// Loop on or off: repeats the loop region, or everything without one.
@@ -474,6 +485,13 @@ impl Action {
                 scope,
                 exclusive,
             } => model.toggle_flag(flag, track_id, scope, exclusive),
+            Action::SetTrackAb {
+                track_id,
+                scope,
+                side,
+            } => model.set_track_ab(track_id, scope, side),
+            Action::SetAb(side) => model.set_ab(side),
+            Action::ToggleAb => model.toggle_ab(),
             Action::TogglePlayback => {
                 // Logged, not returned, for the same reason as the test signal.
                 if let Err(e) = model.toggle_playback() {

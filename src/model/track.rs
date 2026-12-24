@@ -60,6 +60,8 @@ pub struct Track {
     pub solo: bool,
     /// Play as mono (0 dB on L and R, or C) whatever the channel role. Not saved.
     pub mono: bool,
+    /// A/B side this track is on; `None`: on neither, silent while A/B is on. Not saved.
+    pub ab: Option<crate::playback::AbSide>,
     /// Draw a vertical guide at the peak index from the most recently computed statistics.
     pub show_peak_marker: bool,
 }
@@ -114,6 +116,7 @@ impl Track {
             mute: false,
             solo: false,
             mono: false,
+            ab: None,
             show_peak_marker: false,
         })
     }

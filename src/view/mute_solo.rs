@@ -6,6 +6,7 @@ use crate::{
         groups::GroupId,
         track::{FlagScope, TrackFlag, TrackId},
     },
+    playback::AbSide,
     wav::file::FileId,
 };
 
@@ -118,6 +119,90 @@ pub fn buttons(ui: &mut egui::Ui, model: &mut Model, target: Target) {
                 exclusive: modifiers.command,
             });
         }
+    }
+}
+
+const A_COLOR: egui::Color32 = egui::Color32::from_rgb(0xc0, 0x80, 0xe0);
+const B_COLOR: egui::Color32 = egui::Color32::from_rgb(0x40, 0xc0, 0xc0);
+
+/// The A/B tag: A, B, or a faint – (on neither side); "AB" when a group's tracks differ. Click
+/// cycles – -> A -> B -> –; Shift+click on a track: all tracks of its group. While A/B is off
+/// the tag looks like a plain button with a faintly tinted letter: it has no effect yet. Call after [`buttons`] in the
+/// same right-to-left layout, so it sits left of ◎ M S.
+pub fn ab_tag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
+    let tracks = match target {
+        Target::Track(id) => vec![id],
+        Target::Group(group) => model.group_track_ids(group),
+        Target::File(file_id) => model.file_track_ids(file_id),
+    };
+    let sides: Vec<Option<AbSide>> = tracks
+        .iter()
+        .filter_map(|&id| model.tracks.get_track(id).map(|t| t.ab))
+        .collect();
+    let Some(&first) = sides.first() else {
+        return;
+    };
+    let common = sides.iter().all(|&side| side == first).then_some(first);
+    let shift = ui.input(|i| i.modifiers.shift);
+    let scope = match target {
+        Target::Track(_) if shift => FlagScope::Group,
+        Target::Track(_) => FlagScope::Track,
+        Target::Group(_) => FlagScope::Group,
+        Target::File(_) => FlagScope::File,
+    };
+    let ab_on = model.transport.ab.is_some();
+
+    let (text, color) = match common {
+        Some(Some(side)) => (side.label(), side_color(side)),
+        Some(None) => ("–", ui.visuals().weak_text_color()),
+        None => ("AB", ui.visuals().weak_text_color()),
+    };
+    let mut rich = egui::RichText::new(text);
+    let mut button = match common {
+        Some(Some(_)) if ab_on => {
+            rich = rich.color(egui::Color32::BLACK);
+            egui::Button::new(rich).fill(color)
+        }
+        // A/B off: like a plain button, the letter only faintly tinted, as it has no effect.
+        Some(Some(_)) => {
+            let faint = ui.visuals().text_color().lerp_to_gamma(color, 0.3);
+            egui::Button::new(rich.color(faint))
+        }
+        _ => egui::Button::new(rich.color(color)),
+    };
+    button = button.small();
+
+    let what = match target {
+        Target::Track(_) => "this track\n• Shift+click: all tracks of its group",
+        Target::Group(_) => "all tracks of this group",
+        Target::File(_) => "all tracks of this file",
+    };
+    let state = if ab_on {
+        ""
+    } else {
+        "\n\nA/B is off (transport): no effect until it is on."
+    };
+    let hover = format!(
+        "A/B side: with A on, only tracks on A are heard; with B on, only those on B.\n\
+         • Click: – → A → B → –, {what}{state}"
+    );
+    if ui.add(button).on_hover_text(hover).clicked() {
+        let next = match common {
+            Some(side) => AbSide::cycle(side),
+            None => Some(AbSide::A),
+        };
+        model.actions.push(Action::SetTrackAb {
+            track_id: tracks[0],
+            scope,
+            side: next,
+        });
+    }
+}
+
+pub fn side_color(side: AbSide) -> egui::Color32 {
+    match side {
+        AbSide::A => A_COLOR,
+        AbSide::B => B_COLOR,
     }
 }
 

@@ -28,10 +28,12 @@ pub enum ShortcutAction {
     ToggleSolo,
     ClearSolos,
     ToggleAllMono,
+    ToggleAb,
+    AbOff,
 }
 
 impl ShortcutAction {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::OpenWavFiles,
         Self::CloseAll,
         Self::ZoomToSelection,
@@ -48,6 +50,8 @@ impl ShortcutAction {
         Self::ToggleSolo,
         Self::ClearSolos,
         Self::ToggleAllMono,
+        Self::ToggleAb,
+        Self::AbOff,
     ];
 
     pub fn label(self) -> &'static str {
@@ -68,6 +72,8 @@ impl ShortcutAction {
             Self::ToggleSolo => "Solo Selected Tracks",
             Self::ClearSolos => "Clear All Solos",
             Self::ToggleAllMono => "Play All As Mono On/Off",
+            Self::ToggleAb => "A/B: Switch Side (On At A)",
+            Self::AbOff => "A/B Off",
         }
     }
 }
@@ -315,6 +321,12 @@ impl ShortcutConfig {
             (ShortcutAction::ToggleAllMono, scope) => ShortcutBinding::new(action, "M")
                 .with_scope(scope)
                 .with_alt(),
+            (ShortcutAction::ToggleAb, scope) => {
+                ShortcutBinding::new(action, "B").with_scope(scope)
+            }
+            (ShortcutAction::AbOff, scope) => ShortcutBinding::new(action, "B")
+                .with_scope(scope)
+                .with_shift(),
         }
     }
 
@@ -486,6 +498,8 @@ fn dispatch_scoped_shortcuts(
                     }
                     ShortcutAction::ClearSolos => actions.push(Action::ClearSolos),
                     ShortcutAction::ToggleAllMono => actions.push(Action::ToggleAllMono),
+                    ShortcutAction::ToggleAb => actions.push(Action::ToggleAb),
+                    ShortcutAction::AbOff => actions.push(Action::SetAb(None)),
                 }
             }
         }

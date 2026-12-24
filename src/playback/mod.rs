@@ -325,6 +325,40 @@ pub struct Transport {
     /// What loop repeats, set from the selection on purpose; `None` loops everything.
     pub loop_region: Option<Range<f64>>,
     pub looping: bool,
+    /// A/B comparison: which side is heard; `None`: off, A/B changes nothing.
+    pub ab: Option<AbSide>,
+}
+
+/// A side of an A/B comparison. Tracks are assigned to one side or to none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbSide {
+    A,
+    B,
+}
+
+impl AbSide {
+    pub fn other(self) -> Self {
+        match self {
+            Self::A => Self::B,
+            Self::B => Self::A,
+        }
+    }
+
+    /// The next assignment when clicking a track's tag: none -> A -> B -> none.
+    pub fn cycle(side: Option<Self>) -> Option<Self> {
+        match side {
+            None => Some(Self::A),
+            Some(Self::A) => Some(Self::B),
+            Some(Self::B) => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
 }
 
 /// Owns the audio output streams. Dropping a stream stops it.
