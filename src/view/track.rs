@@ -6,7 +6,7 @@
 
 use crate::{
     model::{
-        Action, Model,
+        Action, Model, TrackRouting,
         track::{self, TrackId},
         track_selection::TrackSelectionMode,
     },
@@ -42,6 +42,7 @@ pub(crate) struct TrackHeaderHoverInfo {
     nr_samples: String,
     duration: String,
     layout: String,
+    downmix: Option<TrackRouting>,
 }
 
 impl TrackHeaderHoverInfo {
@@ -63,6 +64,52 @@ impl TrackHeaderHoverInfo {
         grid.row("duration", self.duration.clone());
         grid.row("layout", self.layout.clone());
         grid.show(ui);
+        downmix_ui(ui, self.downmix.as_ref(), track_id);
+    }
+}
+
+/// The "Downmix" section of a track hover: the role the track plays as and its gain on each
+/// output.
+fn downmix_ui(ui: &mut egui::Ui, routing: Option<&TrackRouting>, track_id: TrackId) {
+    let Some(routing) = routing else {
+        return;
+    };
+    ui.add_space(6.0);
+    ui.heading("Downmix");
+    ui.separator();
+    let id: u64 = ui.id().with(("track_downmix_grid", track_id)).value();
+    let mut grid = KeyValueGrid::new(id).key_col_width(95.0);
+    let plays_as = if routing.mono {
+        format!("{} (as mono)", routing.role.short_name())
+    } else {
+        routing.role.short_name().to_owned()
+    };
+    grid.row("plays as", plays_as);
+    if routing.outputs.is_empty() {
+        grid.row("outputs", "none");
+    }
+    for &(output, role, gain) in &routing.outputs {
+        let key = match role {
+            Some(role) => format!("output {} {}", output + 1, role.short_name()),
+            None => format!("output {}", output + 1),
+        };
+        let db = 20.0 * gain.log10();
+        let value = if db.abs() < 0.05 {
+            "0 dB".to_owned()
+        } else {
+            format!("{db:.1} dB")
+        };
+        grid.row(key, value);
+    }
+    grid.show(ui);
+    if !routing.stream_open {
+        ui.weak(format!(
+            "Output not open: for the next play, on {} outputs.",
+            routing.nr_outputs
+        ));
+    }
+    if routing.fallback {
+        ui.weak("No outputs are labelled L and R: the downmix plays on outputs 1 and 2.");
     }
 }
 
@@ -91,6 +138,7 @@ impl DiffSourceInfo {
 pub(crate) struct DiffHeaderHoverInfo {
     a: DiffSourceInfo,
     b: DiffSourceInfo,
+    downmix: Option<TrackRouting>,
 }
 
 impl DiffHeaderHoverInfo {
@@ -104,6 +152,7 @@ impl DiffHeaderHoverInfo {
         ui.strong("B");
         let id_b = ui.id().with(("diff_header_hover_b", track_id)).value();
         self.b.rows(ui, id_b);
+        downmix_ui(ui, self.downmix.as_ref(), track_id);
     }
 }
 
@@ -150,6 +199,7 @@ pub(crate) fn header_hover_info(model: &Model, track_id: TrackId) -> Option<Head
                 .as_ref()
                 .map(|layout| format!("{layout:?}"))
                 .unwrap_or_else(|| String::from("unknown")),
+            downmix: model.track_routing(track_id),
         }))
     } else {
         let diff = model
@@ -159,6 +209,7 @@ pub(crate) fn header_hover_info(model: &Model, track_id: TrackId) -> Option<Head
         Some(HeaderHover::Diff(DiffHeaderHoverInfo {
             a: diff_source_info(model, diff.buffer_id_a),
             b: diff_source_info(model, diff.buffer_id_b),
+            downmix: model.track_routing(track_id),
         }))
     }
 }

@@ -195,35 +195,45 @@ impl PlayRequest {
     }
 }
 
-/// Build the mixer for a request: the stereo downmix onto the outputs labelled L and R (C for
-/// the mono option), see [`output_labels::stereo_routing`]. `output_roles` has one entry per
-/// device output. Tracks whose buffer rate differs from `device_rate` are resampled, one
-/// resampler per group.
-pub fn build_mixer(
-    request: &PlayRequest,
+/// Where the tracks of a request play: their resolved roles, their downmix wires and their wires
+/// when played as mono, onto device output indices. Built by [`routing`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Routing {
+    /// The role each track plays as (tracks without a role resolved, see [`resolve_roles`]).
+    pub roles: Vec<Id>,
+    pub wires: Vec<downmix::Wire>,
+    pub mono_wires: Vec<downmix::Wire>,
+    /// The role each device output plays in the stereo downmix
+    /// ([`output_labels::stereo_routing`]); `true`: L and R on the first two outputs, as no
+    /// outputs are labelled L and R.
+    pub output_roles: output_labels::OutputRoles,
+    pub fallback: bool,
+}
+
+/// The stereo downmix of tracks given as (role, group) onto the outputs labelled L and R (C for
+/// the mono option). Tracks of one group come from one source; roles are resolved per group.
+/// `output_roles` has one entry per device output.
+pub fn routing(
+    tracks: &[(Option<Id>, usize)],
     output_roles: &[Option<Id>],
-    downmix: impl Into<StereoDownmix>,
-    device_rate: u32,
-) -> Result<Mixer> {
-    let downmix = downmix.into();
-    let nr_outputs = output_roles.len();
-    let mut roles = vec![Id::Mono; request.tracks.len()];
-    let mut groups: Vec<usize> = request.tracks.iter().map(|t| t.group).collect();
+    downmix: StereoDownmix,
+) -> Routing {
+    let mut roles = vec![Id::Mono; tracks.len()];
+    let mut groups: Vec<usize> = tracks.iter().map(|&(_, group)| group).collect();
     groups.sort_unstable();
     groups.dedup();
     for group in groups {
-        let members: Vec<usize> = (0..request.tracks.len())
-            .filter(|&i| request.tracks[i].group == group)
+        let members: Vec<usize> = (0..tracks.len())
+            .filter(|&i| tracks[i].1 == group)
             .collect();
-        let group_roles: Vec<Option<Id>> =
-            members.iter().map(|&i| request.tracks[i].role).collect();
+        let group_roles: Vec<Option<Id>> = members.iter().map(|&i| tracks[i].0).collect();
         for (&i, role) in members.iter().zip(resolve_roles(&group_roles)) {
             roles[i] = role;
         }
     }
     // Bind onto the labelled outputs, then map back to device output indices.
-    let (routing, _) = output_labels::stereo_routing(output_roles);
-    let labelled: Vec<(usize, Id)> = routing
+    let (routed, fallback) = output_labels::stereo_routing(output_roles);
+    let labelled: Vec<(usize, Id)> = routed
         .iter()
         .enumerate()
         .filter_map(|(output, role)| Some((output, (*role)?)))
@@ -232,12 +242,35 @@ pub fn build_mixer(
     let plan = downmix.plan(&roles, &labelled_roles);
     let mut wires = bind(&plan, &roles, &labelled_roles);
     // Every track also gets the wires of a mono track, for playing as mono.
-    let mono_roles = vec![Id::Mono; request.tracks.len()];
+    let mono_roles = vec![Id::Mono; tracks.len()];
     let mono_plan = downmix.plan(&mono_roles, &labelled_roles);
     let mut mono_wires = bind(&mono_plan, &mono_roles, &labelled_roles);
     for wire in wires.iter_mut().chain(&mut mono_wires) {
         wire.output = labelled[wire.output].0;
     }
+    Routing {
+        roles,
+        wires,
+        mono_wires,
+        output_roles: routed,
+        fallback,
+    }
+}
+
+/// Build the mixer for a request, wired by [`routing`]. Tracks whose buffer rate differs from
+/// `device_rate` are resampled, one resampler per group.
+pub fn build_mixer(
+    request: &PlayRequest,
+    output_roles: &[Option<Id>],
+    downmix: impl Into<StereoDownmix>,
+    device_rate: u32,
+) -> Result<Mixer> {
+    let nr_outputs = output_roles.len();
+    let tracks: Vec<(Option<Id>, usize)> =
+        request.tracks.iter().map(|t| (t.role, t.group)).collect();
+    let Routing {
+        wires, mono_wires, ..
+    } = routing(&tracks, output_roles, downmix.into());
     let mut mixer = Mixer::new(nr_outputs);
     for (input, track) in request.tracks.iter().enumerate() {
         let mut source = Source::new(track.buffer.clone(), output_gains_for_input(&wires, input));

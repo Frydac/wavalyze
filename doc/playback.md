@@ -170,6 +170,9 @@ how roles are found):
 Tracks without a role: two such tracks of one file play as L and R; any other track without a
 role plays as Mono.
 
+The hover on a track's header shows its Downmix: the role it plays as, and its gain on each
+output. While no output is open, it shows the outputs the next play opens.
+
 Settings > Playback:
 - **Mono plays on.** "L and R" (default) or "C when the output has one".
 - **LFE in the downmix.** -3 dB (default) or "Left out".

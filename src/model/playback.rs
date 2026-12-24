@@ -1,10 +1,13 @@
 //! Model side of playback: which tracks to play.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 
 use slotmap::{Key, KeyData};
 
 use crate::{
+    audio::{Id, buffer::BufferE},
     model::{
         Model,
         groups::GroupId,
@@ -433,6 +436,33 @@ impl Model {
 
         let audibility = self.audibility();
         let mut tracks = Vec::new();
+        for (id, buffer, role, group) in self.playing_tracks() {
+            let Some(track) = self.tracks.get_track(id) else {
+                continue;
+            };
+            tracks.push(TrackInput {
+                buffer,
+                role,
+                offset: track.single.sample_ix_offset.round() as i64,
+                group,
+                key: track_key(id),
+                audible: audibility.heard(track),
+                mono: self.user_config.playback.all_mono || track.mono,
+                gain_db: track.gain_db,
+            });
+        }
+        (!tracks.is_empty()).then_some(PlayRequest {
+            sample_rate,
+            tracks,
+        })
+    }
+}
+
+impl Model {
+    /// The tracks that play, in track order, with their buffer, role and group (see
+    /// [`TrackInput::group`]). Padding channels are left out.
+    fn playing_tracks(&self) -> Vec<(TrackId, Arc<BufferE>, Option<Id>, usize)> {
+        let mut tracks = Vec::new();
         for (track_ix, &id) in self.tracks.tracks_order.iter().enumerate() {
             let Some(track) = self.tracks.get_track(id) else {
                 continue;
@@ -459,22 +489,62 @@ impl Model {
                 // Diff tracks: past the file groups, one group each.
                 None => (None, self.files.len() + track_ix),
             };
-            tracks.push(TrackInput {
-                buffer,
-                role,
-                offset: track.single.sample_ix_offset.round() as i64,
-                group,
-                key: track_key(id),
-                audible: audibility.heard(track),
-                mono: self.user_config.playback.all_mono || track.mono,
-                gain_db: track.gain_db,
-            });
+            tracks.push((id, buffer, role, group));
         }
-        (!tracks.is_empty()).then_some(PlayRequest {
-            sample_rate,
-            tracks,
+        tracks
+    }
+
+    /// Where a track plays with the current settings: on the open stream's outputs, else on the
+    /// outputs the next play opens (the chosen channel count, or stereo). `None` when the track
+    /// does not play (e.g. a padding channel).
+    pub fn track_routing(&self, track_id: TrackId) -> Option<TrackRouting> {
+        let tracks = self.playing_tracks();
+        let input = tracks.iter().position(|(id, ..)| *id == track_id)?;
+        let config = &self.user_config.playback;
+        let stream_outputs = self.playback.stream_nr_outputs();
+        let nr_outputs =
+            stream_outputs.unwrap_or_else(|| config.output.channels.map_or(2, usize::from));
+        let (output_roles, _) = config.output.output_roles(nr_outputs);
+        let roles: Vec<(Option<Id>, usize)> = tracks
+            .iter()
+            .map(|&(_, _, role, group)| (role, group))
+            .collect();
+        let routing = crate::playback::routing(&roles, &output_roles, config.downmix());
+        let mono = self.is_track_mono(track_id);
+        let wires = if mono {
+            &routing.mono_wires
+        } else {
+            &routing.wires
+        };
+        Some(TrackRouting {
+            role: routing.roles[input],
+            mono,
+            outputs: wires
+                .iter()
+                .filter(|wire| wire.input == input)
+                .map(|wire| (wire.output, routing.output_roles[wire.output], wire.gain))
+                .collect(),
+            nr_outputs,
+            stream_open: stream_outputs.is_some(),
+            fallback: routing.fallback,
         })
     }
+}
+
+/// Where one track plays, see [`Model::track_routing`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackRouting {
+    /// The role it plays as (a track without a role resolved, e.g. to L or Mono).
+    pub role: Id,
+    /// Played as mono (its ◎ or the transport's Mono): `outputs` are the mono wires.
+    pub mono: bool,
+    /// Device output index, the role it plays there, and the linear gain.
+    pub outputs: Vec<(usize, Option<Id>, f32)>,
+    pub nr_outputs: usize,
+    /// `false`: no stream is open; `outputs` are for the outputs the next play opens.
+    pub stream_open: bool,
+    /// No outputs are labelled L and R: the downmix plays on the first two.
+    pub fallback: bool,
 }
 
 /// The new view start when `playhead` is outside `visible`: the playhead goes to the left edge, so a
@@ -651,6 +721,35 @@ mod tests {
 
     fn heard(model: &Model, ids: &[crate::model::track::TrackId]) -> Vec<bool> {
         ids.iter().map(|&id| model.is_track_audible(id)).collect()
+    }
+
+    #[test]
+    fn track_routing_shows_the_downmix_of_each_track() {
+        use crate::audio::Id;
+        let (mut model, ids) = three_tracks("track_routing_shows_the_downmix_of_each_track");
+        // Two tracks of a file without roles play as L and R; a mono file on both outputs.
+        let left = model.track_routing(ids[0]).unwrap();
+        assert_eq!(left.role, Id::Left);
+        assert_eq!(left.outputs, [(0, Some(Id::Left), 1.0)]);
+        assert_eq!(
+            (left.nr_outputs, left.stream_open, left.fallback),
+            (2, false, false)
+        );
+        assert_eq!(
+            model.track_routing(ids[1]).unwrap().outputs,
+            [(1, Some(Id::Right), 1.0)]
+        );
+        let mono = model.track_routing(ids[2]).unwrap();
+        assert_eq!(mono.role, Id::Mono);
+        assert_eq!(
+            mono.outputs,
+            [(0, Some(Id::Left), 1.0), (1, Some(Id::Right), 1.0)]
+        );
+        // Played as mono: the mono wires.
+        model.toggle_flag(TrackFlag::Mono, ids[0], FlagScope::Track, false);
+        let left = model.track_routing(ids[0]).unwrap();
+        assert!(left.mono);
+        assert_eq!(left.outputs.len(), 2);
     }
 
     #[test]

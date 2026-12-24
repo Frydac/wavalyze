@@ -46,6 +46,7 @@ pub use jobs::FinishedJob;
 // pub use self::hover_info::HoverInfo;
 use crate::audio;
 pub use action::Action;
+pub use playback::TrackRouting;
 
 use anyhow::Result;
 use std::sync::mpsc::{Receiver, Sender};
