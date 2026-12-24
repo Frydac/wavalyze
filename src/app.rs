@@ -41,11 +41,7 @@ impl eframe::App for App {
 
 fn handle_cli_arguments(model: &mut model::Model, args: &Args) {
     let mut open_files = |files: &[ReadConfig]| {
-        for file_read_config in files {
-            model
-                .actions
-                .push(Action::OpenFilePath(file_read_config.clone()));
-        }
+        model.actions.push(Action::OpenFilePaths(files.to_vec()));
     };
     match args.command {
         None => {

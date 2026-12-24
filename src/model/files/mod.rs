@@ -29,6 +29,9 @@ pub struct Files {
     order: Vec<FileId>,
     colors: SecondaryMap<FileId, egui::Color32>,
     next_color: usize,
+    /// Files opened together (one picker choice, drop or command line) share a batch; mono
+    /// files of one batch can form a bed group, see `Model::groups`.
+    open_batches: SecondaryMap<FileId, u64>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) changes: monitoring::FileChanges,
     #[cfg(not(target_arch = "wasm32"))]
@@ -55,6 +58,7 @@ impl Files {
         let file = self.entries.remove(id)?;
         self.order.retain(|entry| *entry != id);
         self.colors.remove(id);
+        self.open_batches.remove(id);
         Some(file)
     }
 
@@ -63,7 +67,19 @@ impl Files {
         self.entries.clear();
         self.order.clear();
         self.colors.clear();
+        self.open_batches.clear();
         self.next_color = 0;
+    }
+
+    /// The open batch of a file, when it was opened together with other files.
+    pub fn open_batch(&self, id: FileId) -> Option<u64> {
+        self.open_batches.get(id).copied()
+    }
+
+    pub fn set_open_batch(&mut self, id: FileId, batch: u64) {
+        if self.entries.contains_key(id) {
+            self.open_batches.insert(id, batch);
+        }
     }
 
     /// Session accent stays attached to the file ID across reloads and channel changes.

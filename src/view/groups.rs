@@ -1,5 +1,5 @@
 //! Left-panel "Groups" tab: every group with its A/B tag, ◎ M S, trim and its tracks (each
-//! with its own trim). Every track is in exactly one group: its file's, else Other.
+//! with its own trim). Every track is in exactly one group: its bed's, its file's, or Other.
 
 use crate::{
     model::{Model, groups::GroupId},
@@ -40,7 +40,7 @@ fn group_row(ui: &mut egui::Ui, model: &mut Model, group: GroupId) {
                 super::mute_solo::ab_tag(ui, model, super::mute_solo::Target::Group(group));
                 let name = group_name(model, group);
                 add_row_label(ui, format!("{name}  ({})", track_ids.len()))
-                    .on_hover_text(group_hover(group));
+                    .on_hover_text(group_hover(model, group));
             });
         })
         .body(|ui| {
@@ -77,21 +77,34 @@ pub fn group_name(model: &Model, group: GroupId) -> String {
             .get(file_id)
             .map(super::file::file_title)
             .unwrap_or_default(),
+        GroupId::Bed(first_file) => model.bed_name(first_file),
         GroupId::Other => "Other".to_owned(),
     }
 }
 
-fn group_hover(group: GroupId) -> &'static str {
+fn group_hover(model: &Model, group: GroupId) -> String {
     match group {
-        GroupId::File(_) => "The tracks of this file",
-        GroupId::Other => "Tracks in no other group, such as diff tracks",
+        GroupId::File(_) => "The tracks of this file".to_owned(),
+        GroupId::Bed(_) => {
+            let files: Vec<String> = model
+                .group_file_ids(group)
+                .into_iter()
+                .filter_map(|file_id| model.files.get(file_id).map(super::file::file_title))
+                .collect();
+            format!(
+                "A bed: one-channel files opened together whose names differ only in their \
+                 role suffix\n\n{}",
+                files.join("\n")
+            )
+        }
+        GroupId::Other => "Tracks in no other group, such as diff tracks".to_owned(),
     }
 }
 
-/// The file colour of a file group.
+/// The file colour of a file group, or of a bed's first file.
 fn accent(model: &Model, group: GroupId) -> Option<egui::Color32> {
     match group {
-        GroupId::File(file_id) => model.files.color(file_id),
+        GroupId::File(file_id) | GroupId::Bed(file_id) => model.files.color(file_id),
         GroupId::Other => None,
     }
 }

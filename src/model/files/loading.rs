@@ -89,6 +89,47 @@ impl Model {
         Ok(self.files.insert(file))
     }
 
+    /// A new open batch for `nr_files` files opened together; `None` for a single file.
+    fn new_open_batch(&mut self, nr_files: usize) -> Option<u64> {
+        (nr_files >= 2).then(|| {
+            self.last_open_batch += 1;
+            self.last_open_batch
+        })
+    }
+
+    /// Load several WAV byte sources opened together (one picker choice or drop).
+    pub fn open_files_bytes(&mut self, configs: Vec<wav::ReadConfigBytes>) {
+        let batch = self.new_open_batch(configs.len());
+        for config in configs {
+            let job_id = self.start_load_wav_job(config);
+            if let Some(batch) = batch {
+                self.open_batch_jobs.insert(job_id, batch);
+            }
+        }
+    }
+
+    /// Load several WAV files opened together (one picker choice, drop or command line).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_file_paths(&mut self, configs: Vec<wav::ReadConfig>) {
+        let batch = self.new_open_batch(configs.len());
+        for config in configs {
+            let job_id = self.start_load_wav_path_job(config);
+            if let Some(batch) = batch {
+                self.open_batch_jobs.insert(job_id, batch);
+            }
+        }
+    }
+
+    /// Integrate a file a load job finished, with the open batch its job was started in.
+    pub fn integrate_loaded_file(&mut self, loaded: wav::read::LoadedFile) -> Result<FileId> {
+        let batch = self.open_batch_jobs.remove(&loaded.load_id);
+        let file_id = self.add_loaded_file(loaded)?;
+        if let Some(batch) = batch {
+            self.files.set_open_batch(file_id, batch);
+        }
+        Ok(file_id)
+    }
+
     pub fn start_load_wav_job(&mut self, config: wav::ReadConfigBytes) -> jobs::JobId {
         let label = config.name.clone().unwrap_or_else(|| "file".to_string());
         let job_id = self.job_mgr.start_job(jobs::JobKind::LoadWav, label);

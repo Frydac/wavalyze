@@ -148,7 +148,7 @@ fn dropping_bytes_away_from_file_headers_keeps_the_normal_open_action() {
     assert_eq!(view.model.actions.len(), 1);
     assert!(matches!(
         view.model.actions.pop(),
-        Some(Action::OpenFileBytes(_))
+        Some(Action::OpenFilesBytes(files)) if files.len() == 1
     ));
 }
 

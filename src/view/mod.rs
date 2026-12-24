@@ -394,9 +394,9 @@ impl View {
             }
         }
         if !dropped_bytes.is_empty() {
-            for config in dropped_bytes {
-                self.model.actions.push(Action::OpenFileBytes(config));
-            }
+            self.model
+                .actions
+                .push(Action::OpenFilesBytes(dropped_bytes));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let [path_a, path_b] = dropped_paths.as_slice() {
@@ -774,19 +774,15 @@ impl View {
                 Ok(file_loader::PickerMessage::Files(files)) => {
                     had_results = true;
                     self.picker_pending = self.picker_pending.saturating_sub(1);
-                    self.model
-                        .actions
-                        .extend(files.into_iter().map(Action::OpenFileBytes));
+                    self.model.actions.push(Action::OpenFilesBytes(files));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 Ok(file_loader::PickerMessage::Paths(paths)) => {
                     had_results = true;
                     self.picker_pending = self.picker_pending.saturating_sub(1);
-                    self.model.actions.extend(
-                        paths
-                            .into_iter()
-                            .map(|path| Action::OpenFilePath(crate::wav::ReadConfig::new(path))),
-                    );
+                    self.model.actions.push(Action::OpenFilePaths(
+                        paths.into_iter().map(crate::wav::ReadConfig::new).collect(),
+                    ));
                 }
                 Ok(file_loader::PickerMessage::Cancelled) => {
                     had_results = true;

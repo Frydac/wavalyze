@@ -198,14 +198,22 @@ impl ChannelInterpretation {
 /// space (or the whole stem), matched case-insensitively against the channel short names
 /// (`Piece-HLb.wav` is HeightLeftBack), plus aliases such as `LFE1`.
 pub fn role_from_file_name(path: &Path) -> Option<Id> {
+    split_role_suffix(path).map(|(_, role)| role)
+}
+
+/// The file stem without its role suffix and separator, and the role:
+/// `Piece-48k-HLb.wav` gives `("Piece-48k", HeightLeftBack)`. See [`role_from_file_name`].
+pub fn split_role_suffix(path: &Path) -> Option<(&str, Id)> {
     let stem = path.file_stem()?.to_str()?;
     let suffix = stem.rsplit(['-', '_', ' ']).next()?;
     const ALIASES: [(&str, Id); 1] = [("LFE1", Id::LFE)];
-    ALIASES
+    let role = ALIASES
         .iter()
         .find(|(alias, _)| alias.eq_ignore_ascii_case(suffix))
         .map(|(_, id)| *id)
-        .or_else(|| Id::iter().find(|id| id.short_name().eq_ignore_ascii_case(suffix)))
+        .or_else(|| Id::iter().find(|id| id.short_name().eq_ignore_ascii_case(suffix)))?;
+    let base = stem[..stem.len() - suffix.len()].trim_end_matches(['-', '_', ' ']);
+    Some((base, role))
 }
 
 // Serialize the selection as an internal layout mask, independently of bitflags formatting.

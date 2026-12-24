@@ -89,6 +89,10 @@ pub struct Model {
     pub playback: crate::playback::Playback,
     /// Start marker, loop region and loop flag (the one copy).
     pub transport: crate::playback::Transport,
+    /// Open batch of each running load job, handed to the file when it is integrated (a loaded
+    /// file's `load_id` is its job id). See `Files::open_batch`.
+    open_batch_jobs: std::collections::HashMap<jobs::JobId, u64>,
+    last_open_batch: u64,
 }
 
 impl Default for Model {
@@ -112,6 +116,8 @@ impl Default for Model {
             pending_track_diff: None,
             playback: crate::playback::Playback::default(),
             transport: crate::playback::Transport::default(),
+            open_batch_jobs: Default::default(),
+            last_open_batch: 0,
         }
     }
 }
@@ -141,6 +147,7 @@ impl Model {
         self.tracks.selection_info = Default::default();
         self.files.clear();
         self.audio.clear();
+        self.open_batch_jobs.clear();
     }
 
     pub fn generation(&self) -> u64 {

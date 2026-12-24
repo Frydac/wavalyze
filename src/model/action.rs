@@ -29,10 +29,12 @@ pub enum Action {
     // Workspace and files
     CloseAll, // remove all tracks/buffers/files
     LoadDemo,
-    /// Load a WAV from a native CLI, picker, or dropped path, retaining its reload recipe.
-    OpenFilePath(wav::ReadConfig),
-    /// Load supplied WAV bytes, including browser picker/drop inputs without disk access.
-    OpenFileBytes(wav::ReadConfigBytes),
+    /// Load WAV files opened together from native paths (one picker choice, drop or command
+    /// line), retaining their reload recipe; their mono files can form a bed group.
+    OpenFilePaths(Vec<wav::ReadConfig>),
+    /// Load WAV bytes opened together (browser picker or drop, no disk access), as
+    /// [`Action::OpenFilePaths`].
+    OpenFilesBytes(Vec<wav::ReadConfigBytes>),
     /// Integrate a fully-loaded WAV file into the model. Pushed by background load jobs on success.
     IntegrateLoadedFile {
         generation: u64,
@@ -324,18 +326,16 @@ impl Action {
             Action::CloseFile { file_id } => {
                 model.remove_file(file_id);
             }
-            Action::OpenFilePath(read_config) => {
+            Action::OpenFilePaths(configs) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                model.start_load_wav_path_job(read_config);
+                model.open_file_paths(configs);
                 #[cfg(target_arch = "wasm32")]
                 {
-                    let _ = read_config;
-                    tracing::warn!("Action::OpenFilePath ignored on wasm");
+                    let _ = configs;
+                    tracing::warn!("Action::OpenFilePaths ignored on wasm");
                 }
             }
-            Action::OpenFileBytes(read_config) => {
-                model.start_load_wav_job(read_config);
-            }
+            Action::OpenFilesBytes(configs) => model.open_files_bytes(configs),
             Action::OpenDiffFilePaths { file_a, file_b } => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -437,7 +437,7 @@ impl Action {
             Action::IntegrateLoadedFile { generation, loaded } => {
                 if model.is_current_generation(generation) {
                     model
-                        .add_loaded_file(loaded)
+                        .integrate_loaded_file(loaded)
                         .context("Action::IntegrateLoadedFile failed")?;
                     model.actions.push(Action::ZoomToFull);
                     if model.tracks.equal_height_layout {
@@ -861,10 +861,10 @@ impl Action {
             | Action::SetTrackHeight { .. }
             | Action::SetTracksHeight { .. } => {}
             // Avoid formatting payloads containing complete files or decoded audio buffers.
-            Action::OpenFileBytes(config) => tracing::debug!(
-                action = "OpenFileBytes",
-                name = ?config.name,
-                bytes = config.bytes.len(),
+            Action::OpenFilesBytes(configs) => tracing::debug!(
+                action = "OpenFilesBytes",
+                files = configs.len(),
+                bytes = configs.iter().map(|c| c.bytes.len()).sum::<usize>(),
                 "Processing action"
             ),
             Action::IntegrateLoadedFile { generation, loaded } => tracing::debug!(

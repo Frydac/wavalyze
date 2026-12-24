@@ -287,3 +287,14 @@ fn one_channel_file_without_mask_or_name_role_is_mono() {
     .resolve(None, 1);
     assert_eq!(auro.channels[0].id, Some(Id::Left));
 }
+
+#[test]
+fn split_role_suffix_gives_the_shared_name() {
+    use std::path::Path;
+    assert_eq!(
+        split_role_suffix(Path::new("Piece-Auro10_1-48k-HLs.wav")),
+        Some(("Piece-Auro10_1-48k", Id::HeightLeftSurround))
+    );
+    assert_eq!(split_role_suffix(Path::new("L.wav")), Some(("", Id::Left)));
+    assert_eq!(split_role_suffix(Path::new("Song-48k.wav")), None);
+}

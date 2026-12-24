@@ -41,12 +41,10 @@ pub fn ui_modal(ctx: &egui::Context, model: &mut model::Model) {
             file_b: wav::ReadConfig::new(path_b),
         });
     } else if load_both {
-        model
-            .actions
-            .push(Action::OpenFilePath(wav::ReadConfig::new(path_a)));
-        model
-            .actions
-            .push(Action::OpenFilePath(wav::ReadConfig::new(path_b)));
+        model.actions.push(Action::OpenFilePaths(vec![
+            wav::ReadConfig::new(path_a),
+            wav::ReadConfig::new(path_b),
+        ]));
     }
     if diff || load_both || cancel {
         model.pending_drop_choice = None;
