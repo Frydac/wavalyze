@@ -27,6 +27,7 @@ I don't use this version, so some keymaps and mouse interactions might not work 
 ## Docs
 
 - [Mouse navigation](doc/mouse_navigation.md)
+- [Playback](doc/playback.md)
 - [CLI arguments](doc/cli_args.md)
 - [Channel orders and active layouts](doc/channel_orders.md)
 - [Cloudflare deploy notes](doc/cloudflare_deploy.md)
