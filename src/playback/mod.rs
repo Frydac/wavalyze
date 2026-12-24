@@ -559,7 +559,7 @@ impl Playback {
         return self
             .active
             .as_ref()
-            .map(|a| a.engine.position() as f64 / f64::from(a.stream.sample_rate));
+            .map(|a| a.engine.heard_position() as f64 / f64::from(a.stream.sample_rate));
         #[cfg(target_arch = "wasm32")]
         return None;
     }

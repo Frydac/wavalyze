@@ -205,3 +205,6 @@ outputs are labelled L and R, it plays on outputs 1 and 2 and says so.
 
 ⏵ next to an output plays pink noise on that output only (-20 dBFS RMS, before the master gain).
 Use it to check which speaker an output feeds. ⏹ stops it.
+
+The playhead shows what the device plays now: it allows for the output's latency, as the device
+reports it, so at the start it waits until the sound starts.

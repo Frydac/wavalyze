@@ -78,12 +78,26 @@ pub fn buffer_frames(sample_rate: u32) -> u32 {
 /// What an output stream plays: fills interleaved f32 blocks on the audio thread.
 pub trait Render: Send + 'static {
     fn process(&mut self, out: &mut [f32]);
+
+    /// Frames between the next block's first frame and the device playing it.
+    fn set_latency(&mut self, _frames: u64) {}
 }
 
 impl Render for Callback {
     fn process(&mut self, out: &mut [f32]) {
         Callback::process(self, out);
     }
+
+    fn set_latency(&mut self, frames: u64) {
+        Callback::set_latency(self, frames);
+    }
+}
+
+/// Frames from the callback to the device playing the block's first frame, by cpal's timestamps.
+fn latency_frames(info: &cpal::OutputCallbackInfo, sample_rate: u32) -> u64 {
+    let timestamp = info.timestamp();
+    let latency = timestamp.playback.duration_since(timestamp.callback);
+    (latency.as_secs_f64() * f64::from(sample_rate)).round() as u64
 }
 
 impl Render for super::test_signal::Render {
@@ -364,13 +378,15 @@ fn build_engine_stream_f32(
     health: std::sync::Arc<StreamHealth>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream> {
+    let sample_rate = config.sample_rate;
     let stream = device
         .build_output_stream(
             config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                 if health.stopped().is_some() {
                     data.fill(0.0);
                 } else {
+                    callback.set_latency(latency_frames(info, sample_rate));
                     callback.process(data);
                 }
             },
@@ -394,14 +410,16 @@ where
     // Non-f32 devices render into a scratch block first. It grows only when the device asks for a
     // larger block than before, which is rare after the first callbacks.
     let mut scratch: Vec<f32> = Vec::with_capacity(8192);
+    let sample_rate = config.sample_rate;
     let stream = device
         .build_output_stream(
             config,
-            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                 if health.stopped().is_some() {
                     data.fill(T::EQUILIBRIUM);
                     return;
                 }
+                callback.set_latency(latency_frames(info, sample_rate));
                 scratch.resize(data.len(), 0.0);
                 callback.process(&mut scratch);
                 for (out, value) in data.iter_mut().zip(&scratch) {

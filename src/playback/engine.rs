@@ -73,6 +73,9 @@ enum AfterFadeOut {
 #[derive(Debug, Default)]
 struct Shared {
     position: AtomicI64,
+    /// The position the device plays now: [`Self::position`] less the output latency, see
+    /// [`Callback::set_latency`].
+    heard: AtomicI64,
     playing: AtomicBool,
     /// Highest absolute output sample since the UI last reset it, as `f32` bits. For
     /// non-negative floats the bits sort like the values, so `fetch_max` works on them.
@@ -90,6 +93,15 @@ pub struct Engine {
 /// Audio-thread side: owned by the output stream's callback.
 #[derive(Debug)]
 pub struct Callback {
+    /// Frames rendered since the stream started, silence included.
+    rendered: u64,
+    /// Frames between the first frame of a block and the device playing it.
+    latency: u64,
+    /// The last [`HISTORY`] stretches of rendered output, for the heard position: what plays
+    /// `latency` frames after it was rendered.
+    history: [Stretch; HISTORY],
+    history_len: usize,
+    history_next: usize,
     mixer: Box<Mixer>,
     end: Ix,
     commands: rtrb::Consumer<Command>,
@@ -111,6 +123,19 @@ pub struct Callback {
     master_gain_step: f32,
 }
 
+/// Stretches of output kept for [`Callback`]'s heard position: more than the jumps (seek, loop)
+/// that fit in an output latency.
+const HISTORY: usize = 32;
+
+/// Rendered output from frame `rendered` on: from timeline `position`, advancing while
+/// `playing`, else silence at `position`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Stretch {
+    rendered: u64,
+    position: Ix,
+    playing: bool,
+}
+
 /// A connected engine and callback, with an empty mixer of `nr_outputs` channels.
 pub fn new(nr_outputs: usize) -> (Engine, Callback) {
     let (command_tx, command_rx) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
@@ -122,6 +147,11 @@ pub fn new(nr_outputs: usize) -> (Engine, Callback) {
         shared: shared.clone(),
     };
     let callback = Callback {
+        rendered: 0,
+        latency: 0,
+        history: [Stretch::default(); HISTORY],
+        history_len: 0,
+        history_next: 0,
         mixer: Box::new(Mixer::new(nr_outputs)),
         end: 0,
         commands: command_rx,
@@ -155,9 +185,15 @@ impl Engine {
         while self.garbage.pop().is_ok() {}
     }
 
-    /// Playhead as last published by the audio side.
+    /// Playhead as last published by the audio side: where rendering is.
     pub fn position(&self) -> Ix {
         self.shared.position.load(Ordering::Relaxed)
+    }
+
+    /// Where the device plays now, as last published: [`Self::position`] less the output
+    /// latency. At the start it stays at the start until the device plays.
+    pub fn heard_position(&self) -> Ix {
+        self.shared.heard.load(Ordering::Relaxed)
     }
 
     /// Highest absolute output sample since the last [`Self::reset_peak`]; above 1 it clipped.
@@ -181,6 +217,55 @@ impl Callback {
         self.mixer.nr_outputs
     }
 
+    /// The device's latency for the next block: frames between its first frame and the device
+    /// playing it (cpal's playback minus callback time).
+    pub fn set_latency(&mut self, frames: u64) {
+        self.latency = frames;
+    }
+
+    /// Note that `nr_frames` output frames were rendered from the current position (or silence
+    /// when not playing).
+    fn record(&mut self, nr_frames: usize) {
+        let continues = self.history_len > 0 && {
+            let last = self.history[(self.history_next + HISTORY - 1) % HISTORY];
+            last.playing == self.playing
+                && if self.playing {
+                    last.position + (self.rendered - last.rendered) as Ix == self.position
+                } else {
+                    last.position == self.position
+                }
+        };
+        if !continues {
+            self.history[self.history_next] = Stretch {
+                rendered: self.rendered,
+                position: self.position,
+                playing: self.playing,
+            };
+            self.history_next = (self.history_next + 1) % HISTORY;
+            self.history_len = (self.history_len + 1).min(HISTORY);
+        }
+        self.rendered += nr_frames as u64;
+    }
+
+    /// The position of output frame `rendered`: in the newest stretch that starts at or before
+    /// it; before all stretches (the device still filling up), the oldest one's start. In
+    /// silence followed by playing (play pressed, not heard yet), the start of what follows.
+    fn position_at(&self, rendered: u64) -> Ix {
+        let mut newer: Option<Stretch> = None;
+        for back in 1..=self.history_len {
+            let stretch = self.history[(self.history_next + HISTORY - back) % HISTORY];
+            if stretch.rendered <= rendered {
+                return match (stretch.playing, newer) {
+                    (true, _) => stretch.position + (rendered - stretch.rendered) as Ix,
+                    (false, Some(next)) => next.position,
+                    (false, None) => stretch.position,
+                };
+            }
+            newer = Some(stretch);
+        }
+        newer.map_or(self.position, |oldest| oldest.position)
+    }
+
     /// Fill one block of interleaved output. Does not allocate or lock.
     ///
     /// The block is rendered in parts, so that a region end, a loop jump or the end of a fade-out
@@ -191,11 +276,13 @@ impl Callback {
         }
         let nr_outputs = self.mixer.nr_outputs.max(1);
         let nr_frames = out.len() / nr_outputs;
+        let block_start = self.rendered;
         let mut done = 0;
         while done < nr_frames {
             let rest = &mut out[done * nr_outputs..];
             if !self.playing {
                 rest.fill(0.0);
+                self.record(nr_frames - done);
                 break;
             }
             if self.after_fade_out.is_some() && self.fade_out_left == 0 {
@@ -235,11 +322,13 @@ impl Callback {
             match self.apply_fade(part, nr_outputs) {
                 Some(nr_used) => {
                     // The fade-out ended: stop or jump. Frames after it are rendered again.
+                    self.record(nr_used);
                     self.position += nr_used as Ix;
                     done += nr_used;
                     self.finish_fade_out();
                 }
                 None => {
+                    self.record(nr_part);
                     self.position += nr_part as Ix;
                     done += nr_part;
                 }
@@ -254,6 +343,9 @@ impl Callback {
                 .fetch_max(peak.to_bits(), Ordering::Relaxed);
         }
         self.shared.position.store(self.position, Ordering::Relaxed);
+        // The device plays the block's first frame `latency` frames from now.
+        let heard = self.position_at(block_start.saturating_sub(self.latency));
+        self.shared.heard.store(heard, Ordering::Relaxed);
         self.shared.playing.store(self.playing, Ordering::Relaxed);
     }
 

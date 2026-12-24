@@ -373,3 +373,24 @@ fn a_region_set_behind_the_playhead_stops_or_loops_without_a_glitch() {
         }
     }
 }
+
+#[test]
+fn the_heard_position_trails_by_the_latency_and_waits_for_the_start() {
+    let (mut engine, mut callback) = new(1);
+    engine
+        .send(Command::SetMixer(mono_mixer(&[0.5; 32])))
+        .unwrap();
+    callback.set_latency(4);
+    block(&mut callback, 2);
+    assert_eq!(engine.heard_position(), 0);
+    engine.send(Command::Seek(10)).unwrap();
+    engine.send(Command::Play).unwrap();
+    // Silence before the play is still being heard: the playhead waits at the start.
+    let mut heard = Vec::new();
+    for _ in 0..4 {
+        block(&mut callback, 2);
+        heard.push(engine.heard_position());
+    }
+    assert_eq!(heard, [10, 10, 10, 12]);
+    assert_eq!(engine.position(), 18, "rendering is ahead by the latency");
+}
