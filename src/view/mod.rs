@@ -30,7 +30,11 @@ mod transport;
 pub mod util;
 pub mod value_ruler2;
 
-use crate::model::{Action, hover_info::HoverInfoE, shortcuts};
+use crate::model::{
+    Action,
+    hover_info::HoverInfoE,
+    shortcuts::{self, ShortcutAction},
+};
 use crate::{log::TracingCollector, model, wav};
 use anyhow::Result;
 use egui;
@@ -573,16 +577,38 @@ impl View {
 
     fn ui_top_panel_tool_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            if ui.button("show full x").clicked() {
+            let keys = |action| util::shortcut_hint(ctx, &self.model.user_config.shortcuts, action);
+            if ui
+                .button("show full x")
+                .on_hover_text(format!(
+                    "Zoom time out so the longest track fills the width{}",
+                    keys(ShortcutAction::ZoomToFull)
+                ))
+                .clicked()
+            {
                 self.model.actions.push(Action::ZoomToFull);
             }
-            if ui.button("reset all y").clicked() {
+            if ui
+                .button("reset all y")
+                .on_hover_text(format!(
+                    "Reset the sample value range of all tracks to full scale, and the value \
+                     skew to 0{}",
+                    keys(ShortcutAction::RecenterYAll)
+                ))
+                .clicked()
+            {
                 self.model.actions.push(Action::RecenterYAll);
             }
             {
                 let mut equal_height_layout = self.model.tracks.equal_height_layout;
                 if ui
                     .checkbox(&mut equal_height_layout, "even track heights")
+                    .on_hover_text(format!(
+                        "Visible tracks share the height equally and keep filling it when the \
+                         window resizes. Off: each track keeps its own height. The key turns it \
+                         on{}",
+                        keys(ShortcutAction::FillScreenHeight)
+                    ))
                     .changed()
                 {
                     self.model
@@ -590,12 +616,28 @@ impl View {
                         .push(Action::SetEqualHeightLayout(equal_height_layout));
                 }
             }
-            if cfg!(target_arch = "wasm32") && ui.button("load demo").clicked() {
+            if cfg!(target_arch = "wasm32")
+                && ui
+                    .button("load demo")
+                    .on_hover_text("Load a demo WAV file")
+                    .clicked()
+            {
                 self.model.actions.push(Action::LoadDemo);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.style_mut().spacing.window_margin = egui::Margin::same(4);
-                if ui.button("close all x").clicked() {
+                if ui
+                    .button("close all x")
+                    .on_hover_text(format!(
+                        "Close all files and tracks{}",
+                        util::shortcut_hint(
+                            ctx,
+                            &self.model.user_config.shortcuts,
+                            ShortcutAction::CloseAll
+                        )
+                    ))
+                    .clicked()
+                {
                     // × ✖ ❌ 🗑️
                     // if ui.button("✖").clicked() {
                     self.model.actions.push(Action::CloseAll);

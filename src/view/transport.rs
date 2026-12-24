@@ -1,22 +1,31 @@
 //! Transport bar above the tool bar: play/pause, loop, mono, A/B, time, master gain and clip
-//! light. Icons
-//! come from egui's built-in emoji fonts.
+//! light. Icons come from egui's built-in emoji fonts. Hovers show the user's key bindings.
 
 use crate::{
-    model::{Action, Model},
+    model::{Action, Model, shortcuts::ShortcutAction},
     playback::{AbSide, Playback},
 };
 
 const CLIP_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 40, 40);
 
+/// The keys bound to `action`, for a hover text.
+fn keys(ui: &egui::Ui, model: &Model, action: ShortcutAction) -> String {
+    super::util::shortcut_hint(ui.ctx(), &model.user_config.shortcuts, action)
+}
+
 pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     let playing = model.playback.is_playing();
+    let play_keys = keys(ui, model, ShortcutAction::PlayPause);
+    let loop_keys = keys(ui, model, ShortcutAction::ToggleLoop);
+    let set_loop_keys = keys(ui, model, ShortcutAction::SetLoopToSelection);
+    let clear_loop_keys = keys(ui, model, ShortcutAction::ClearLoop);
+    let mono_keys = keys(ui, model, ShortcutAction::ToggleAllMono);
     if ui
         .button(if playing { "⏸" } else { "⏵" })
         .on_hover_text(if playing {
-            "Pause (Space)"
+            format!("Pause{play_keys}")
         } else {
-            "Play (Space)"
+            format!("Play{play_keys}")
         })
         .clicked()
     {
@@ -24,15 +33,21 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     }
     if ui
         .selectable_label(model.transport.looping, "🔁")
-        .on_hover_text("Loop the loop region, or everything without one (L)")
+        .on_hover_text(format!(
+            "Loop the loop region, or everything without one{loop_keys}"
+        ))
         .clicked()
     {
         model.actions.push(Action::ToggleLoop);
     }
     if ui
         .add_enabled(model.selection_seconds().is_some(), egui::Button::new("⬌"))
-        .on_hover_text("Set the loop region to the selection (Shift+L)")
-        .on_disabled_hover_text("Set the loop region to the selection (Shift+L): select first")
+        .on_hover_text(format!(
+            "Set the loop region to the selection{set_loop_keys}"
+        ))
+        .on_disabled_hover_text(format!(
+            "Set the loop region to the selection{set_loop_keys}: select first"
+        ))
         .clicked()
     {
         model.actions.push(Action::SetLoopToSelection);
@@ -42,7 +57,9 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
             model.transport.loop_region.is_some(),
             egui::Button::new("🗙"),
         )
-        .on_hover_text("Clear the loop region; loop then repeats everything (Esc)")
+        .on_hover_text(format!(
+            "Clear the loop region; loop then repeats everything{clear_loop_keys}"
+        ))
         .clicked()
     {
         model.actions.push(Action::ClearLoop);
@@ -50,10 +67,10 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
     ui.separator();
     if ui
         .selectable_label(model.user_config.playback.all_mono, "Mono")
-        .on_hover_text(
-            "Play every track as mono: 0 dB on L and R (or C), ignoring channel roles (Alt+M). \
-             Off: each track's own ◎ switch decides.",
-        )
+        .on_hover_text(format!(
+            "Play every track as mono: 0 dB on L and R (or C), ignoring channel roles{mono_keys}. \
+             Off: each track's own ◎ switch decides."
+        ))
         .clicked()
     {
         model.actions.push(Action::ToggleAllMono);
@@ -137,24 +154,22 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
 /// A/B: Off | A | B. Off: A/B changes nothing; A or B: only tracks on that side are heard.
 fn ab_switch(ui: &mut egui::Ui, model: &mut Model) {
     let current = model.transport.ab;
+    let off_keys = keys(ui, model, ShortcutAction::AbOff);
+    let switch_keys = keys(ui, model, ShortcutAction::ToggleAb);
+    let side_hover = |side: &str| {
+        format!(
+            "Hear only tracks on {side}. Switch sides{switch_keys}. The first time, with no track \
+             on a side yet, the first group goes on A and the second on B."
+        )
+    };
     let options = [
         (
             None,
             "Off",
-            "A/B off: the A/B tags change nothing (Shift+B)",
+            format!("A/B off: the A/B tags change nothing{off_keys}"),
         ),
-        (
-            Some(AbSide::A),
-            "A",
-            "Hear only tracks on A (B switches sides). The first time, with no track on a side yet, \
-             the first group goes on A and the second on B.",
-        ),
-        (
-            Some(AbSide::B),
-            "B",
-            "Hear only tracks on B (B switches sides). The first time, with no track on a side yet, \
-             the first group goes on A and the second on B.",
-        ),
+        (Some(AbSide::A), "A", side_hover("A")),
+        (Some(AbSide::B), "B", side_hover("B")),
     ];
     for (side, text, hover) in options {
         let selected = current == side;
