@@ -32,7 +32,7 @@ fn stereo_file_without_roles_plays_left_right() {
     };
     let mut mixer = build_mixer(
         &request,
-        &output_labels::default_roles(2),
+        &output_labels::default_roles(2, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -48,7 +48,7 @@ fn single_track_plays_on_both_sides() {
     };
     let mut mixer = build_mixer(
         &request,
-        &output_labels::default_roles(2),
+        &output_labels::default_roles(2, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -67,7 +67,7 @@ fn extra_device_outputs_stay_silent() {
     };
     let mut mixer = build_mixer(
         &request,
-        &output_labels::default_roles(4),
+        &output_labels::default_roles(4, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -134,7 +134,7 @@ fn roles_are_resolved_per_group() {
     };
     let mut mixer = build_mixer(
         &request,
-        &output_labels::default_roles(2),
+        &output_labels::default_roles(2, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -179,7 +179,7 @@ fn tracks_at_other_rates_are_resampled_per_group() {
     };
     let mixer = build_mixer(
         &request,
-        &output_labels::default_roles(2),
+        &output_labels::default_roles(2, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -200,7 +200,7 @@ fn track_offset_is_kept() {
     };
     let mixer = build_mixer(
         &request,
-        &output_labels::default_roles(1),
+        &output_labels::default_roles(1, output_labels::ChannelOrder::Wav),
         MonoTarget::LeftRight,
         48_000,
     )
@@ -283,7 +283,7 @@ fn test_signal_on_the_device_moves_between_outputs_and_stops_for_playback() {
 fn only_label_changes_keep_the_test_signal_stream() {
     let a = OutputConfig::default();
     let mut b = a.clone();
-    b.labels.set(&b.device_key(), 2, 0, Some(Id::Right));
+    b.set_label(2, 0, Some(Id::Right));
     assert!(a.same_stream(&b));
     b.channels = Some(6);
     assert!(!a.same_stream(&b));
@@ -300,7 +300,13 @@ fn output_config_round_trips_in_toml_and_old_configs_load() {
             buffer_frames: Some(512),
             labels: {
                 let mut labels = output_labels::OutputLabels::default();
-                labels.set("ALSA | alsa:pipewire", 6, 4, Some(Id::Top));
+                labels.set(
+                    "ALSA | alsa:pipewire",
+                    6,
+                    4,
+                    Some(Id::Top),
+                    output_labels::ChannelOrder::Alsa,
+                );
                 labels
             },
         },

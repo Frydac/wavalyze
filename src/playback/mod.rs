@@ -22,7 +22,7 @@ use std::{ops::Range, sync::Arc};
 use anyhow::Result;
 
 use self::{
-    downmix::{DownmixEngine, LfeDownmix, MonoTarget, StereoDownmix, bind, resolve_roles},
+    downmix::{DefaultDownmix, DownmixEngine, LfeDownmix, MonoTarget, bind, resolve_roles},
     mixer::{Mixer, Source, output_gains_for_input},
 };
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
@@ -35,7 +35,7 @@ pub struct PlaybackConfig {
     pub fade_ms: f32,
     /// Where mono tracks (and tracks without a role) play.
     pub mono: MonoTarget,
-    /// What the stereo downmix does with LFE.
+    /// What the downmix does with LFE when the output has no LFE.
     pub lfe: LfeDownmix,
     /// Page the view along when the playhead leaves it.
     pub follow_playhead: bool,
@@ -137,7 +137,25 @@ impl OutputConfig {
 
     /// Roles of the chosen device's `nr_outputs` outputs, and whether the user set them.
     pub fn output_roles(&self, nr_outputs: usize) -> (output_labels::OutputRoles, bool) {
-        self.labels.roles(&self.device_key(), nr_outputs)
+        self.labels
+            .roles(&self.device_key(), nr_outputs, self.channel_order())
+    }
+
+    /// Label output `index` of the chosen device (see [`output_labels::OutputLabels::set`]).
+    pub fn set_label(&mut self, nr_outputs: usize, index: usize, role: Option<Id>) {
+        let (key, order) = (self.device_key(), self.channel_order());
+        self.labels.set(&key, nr_outputs, index, role, order);
+    }
+
+    /// The output order of the chosen host.
+    pub fn channel_order(&self) -> output_labels::ChannelOrder {
+        match &self.host {
+            Some(host) => output_labels::ChannelOrder::for_host(host),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => output_labels::ChannelOrder::for_host(output::default_host_name()),
+            #[cfg(target_arch = "wasm32")]
+            None => output_labels::ChannelOrder::Wav,
+        }
     }
 }
 
@@ -161,9 +179,9 @@ impl OutputRate {
 }
 
 impl PlaybackConfig {
-    /// The stereo downmix these settings ask for.
-    pub fn downmix(&self) -> StereoDownmix {
-        StereoDownmix {
+    /// The default downmix these settings ask for.
+    pub fn downmix(&self) -> DefaultDownmix {
+        DefaultDownmix {
             mono: self.mono,
             lfe: self.lfe,
         }
@@ -254,20 +272,20 @@ pub struct Routing {
     pub roles: Vec<Id>,
     pub wires: Vec<downmix::Wire>,
     pub mono_wires: Vec<downmix::Wire>,
-    /// The role each device output plays in the stereo downmix
-    /// ([`output_labels::stereo_routing`]); `true`: L and R on the first two outputs, as no
-    /// outputs are labelled L and R.
+    /// The role each device output plays in the downmix
+    /// ([`output_labels::downmix_outputs`]).
     pub output_roles: output_labels::OutputRoles,
+    /// `true`: L and R on the first two outputs, as no outputs are labelled L and R.
     pub fallback: bool,
 }
 
-/// The stereo downmix of tracks given as (role, group) onto the outputs labelled L and R (C for
-/// the mono option). Tracks of one group come from one source; roles are resolved per group.
+/// The downmix ([`DefaultDownmix`]) of tracks given as (role, group) onto the labelled device
+/// outputs (L and R on the first two when none are labelled L and R). Tracks of one group come from one source; roles are resolved per group.
 /// `output_roles` has one entry per device output.
 pub fn routing(
     tracks: &[(Option<Id>, usize)],
     output_roles: &[Option<Id>],
-    downmix: StereoDownmix,
+    downmix: DefaultDownmix,
 ) -> Routing {
     let mut roles = vec![Id::Mono; tracks.len()];
     let mut groups: Vec<usize> = tracks.iter().map(|&(_, group)| group).collect();
@@ -283,7 +301,7 @@ pub fn routing(
         }
     }
     // Bind onto the labelled outputs, then map back to device output indices.
-    let (routed, fallback) = output_labels::stereo_routing(output_roles);
+    let (routed, fallback) = output_labels::downmix_outputs(output_roles);
     let labelled: Vec<(usize, Id)> = routed
         .iter()
         .enumerate()
@@ -313,7 +331,7 @@ pub fn routing(
 pub fn build_mixer(
     request: &PlayRequest,
     output_roles: &[Option<Id>],
-    downmix: impl Into<StereoDownmix>,
+    downmix: impl Into<DefaultDownmix>,
     device_rate: u32,
 ) -> Result<Mixer> {
     let nr_outputs = output_roles.len();
@@ -495,7 +513,7 @@ struct Active {
     /// Key and state of each mixer source, as sent to the engine.
     sources: Vec<(u64, SourceState)>,
     /// The downmix the mixer was built with.
-    downmix: StereoDownmix,
+    downmix: DefaultDownmix,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -722,7 +740,7 @@ impl Playback {
     }
 
     /// Whether a stream plays with another downmix than `downmix`.
-    pub fn downmix_differs(&self, downmix: StereoDownmix) -> bool {
+    pub fn downmix_differs(&self, downmix: DefaultDownmix) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         return self.active.as_ref().is_some_and(|a| a.downmix != downmix);
         #[cfg(target_arch = "wasm32")]
@@ -938,7 +956,7 @@ impl Playback {
                     was_playing: false,
                     stop_expected: false,
                     sources: Vec::new(),
-                    downmix: StereoDownmix::default(),
+                    downmix: DefaultDownmix::default(),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");

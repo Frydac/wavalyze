@@ -131,6 +131,11 @@ pub struct DeviceList {
     pub default_id: Option<String>,
 }
 
+/// Name of the system's default audio host.
+pub fn default_host_name() -> &'static str {
+    cpal::default_host().id().name()
+}
+
 /// Names of the audio hosts available on this system; the default host first.
 pub fn host_names() -> Vec<&'static str> {
     let default = cpal::default_host().id();

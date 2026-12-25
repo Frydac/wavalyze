@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::{
     audio::{Id, buffer::Buffer, buffer::BufferE},
-    playback::downmix::{DownmixEngine, STEREO_OUTPUTS, StereoDownmix, bind},
+    playback::downmix::{DefaultDownmix, DownmixEngine, STEREO_OUTPUTS, bind},
 };
 
 fn f32_buffer(data: &[f32]) -> Arc<BufferE> {
@@ -190,7 +190,7 @@ fn five_one_downmix_end_to_end() {
         Id::RightSurround,
     ];
     let values = [0.1, 0.2, 0.3, 0.9, 0.4, 0.5];
-    let plan = StereoDownmix::default().plan(&roles, &STEREO_OUTPUTS);
+    let plan = DefaultDownmix::default().plan(&roles, &STEREO_OUTPUTS);
     let wires = bind(&plan, &roles, &STEREO_OUTPUTS);
     let mut mixer = Mixer::new(2);
     for (input, value) in values.into_iter().enumerate() {

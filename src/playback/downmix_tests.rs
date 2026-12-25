@@ -13,7 +13,7 @@ fn w(input: usize, output: usize, gain: f32) -> Wire {
 }
 
 fn stereo_plan(inputs: &[crate::audio::Id]) -> DownmixPlan {
-    StereoDownmix::default().plan(inputs, &STEREO_OUTPUTS)
+    DefaultDownmix::default().plan(inputs, &STEREO_OUTPUTS)
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn five_one_plan_uses_itu_gains_and_lfe_at_minus_3_db() {
 
 #[test]
 fn lfe_can_be_left_out_and_lfe2_takes_the_right_side() {
-    let left_out = StereoDownmix {
+    let left_out = DefaultDownmix {
         lfe: LfeDownmix::LeftOut,
         ..Default::default()
     };
@@ -72,47 +72,193 @@ fn plan_prints_one_wire_per_line_in_db() {
 }
 
 #[test]
-fn seven_one_four_plan_folds_heights_into_their_side() {
-    let roles = [
-        Left,
-        Right,
-        Center,
-        LFE,
-        LeftBack,
-        RightBack,
-        LeftSurround,
-        RightSurround,
-        HeightLeft,
-        HeightRight,
-        HeightLeftBack,
-        HeightRightBack,
-    ];
-    let plan = stereo_plan(&roles);
+fn seven_one_four_plan_folds_heights_down_at_0_db() {
+    let plan = stereo_plan(&SEVEN_ONE_FOUR);
     assert_eq!(plan.wires_from(LFE).count(), 2);
-    for (from, to) in [
-        (LeftBack, Left),
-        (RightBack, Right),
-        (HeightLeft, Left),
-        (HeightRight, Right),
-        (HeightLeftBack, Left),
-        (HeightRightBack, Right),
+    // Heights fold down at 0 dB; only the rear-to-front step costs -3 dB.
+    for (from, to, gain) in [
+        (LeftBack, Left, M3),
+        (RightBack, Right, M3),
+        (HeightLeft, Left, 1.0),
+        (HeightRight, Right, 1.0),
+        (HeightLeftBack, Left, M3),
+        (HeightRightBack, Right, M3),
     ] {
         assert_eq!(
             plan.wires_from(from).copied().collect::<Vec<_>>(),
-            vec![rw(from, to, M3)]
+            vec![rw(from, to, gain)]
         );
     }
 }
 
+const SEVEN_ONE_FOUR: [crate::audio::Id; 12] = [
+    Left,
+    Right,
+    Center,
+    LFE,
+    LeftBack,
+    RightBack,
+    LeftSurround,
+    RightSurround,
+    HeightLeft,
+    HeightRight,
+    HeightLeftBack,
+    HeightRightBack,
+];
+
+const AURO_TEN_ONE: [crate::audio::Id; 11] = [
+    Left,
+    Right,
+    Center,
+    LFE,
+    LeftSurround,
+    RightSurround,
+    HeightLeft,
+    HeightRight,
+    HeightLeftSurround,
+    HeightRightSurround,
+    Top,
+];
+
+const FIVE_ONE_TWO: [crate::audio::Id; 8] = [
+    Left,
+    Right,
+    Center,
+    LFE,
+    LeftSurround,
+    RightSurround,
+    HeightLeft,
+    HeightRight,
+];
+
+fn printed(inputs: &[crate::audio::Id], outputs: &[crate::audio::Id]) -> String {
+    DefaultDownmix::default().plan(inputs, outputs).to_string()
+}
+
+#[test]
+fn a_role_the_output_has_plays_there_unchanged() {
+    assert_eq!(
+        printed(&SEVEN_ONE_FOUR, &SEVEN_ONE_FOUR),
+        "   L -> L    +0.0 dB\n   R -> R    +0.0 dB\n   C -> C    +0.0 dB\n LFE -> LFE  +0.0 dB\n  \
+         Lb -> Lb   +0.0 dB\n  Rb -> Rb   +0.0 dB\n  Ls -> Ls   +0.0 dB\n  Rs -> Rs   +0.0 dB\n  \
+         HL -> HL   +0.0 dB\n  HR -> HR   +0.0 dB\n HLb -> HLb  +0.0 dB\n HRb -> HRb  +0.0 dB\n"
+    );
+}
+
+#[test]
+fn seven_one_four_on_five_one() {
+    assert_eq!(
+        printed(&SEVEN_ONE_FOUR, &FIVE_ONE),
+        "   L -> L    +0.0 dB\n   R -> R    +0.0 dB\n   C -> C    +0.0 dB\n LFE -> LFE  +0.0 dB\n  \
+         Lb -> Ls   +0.0 dB\n  Rb -> Rs   +0.0 dB\n  Ls -> Ls   +0.0 dB\n  Rs -> Rs   +0.0 dB\n  \
+         HL -> L    +0.0 dB\n  HR -> R    +0.0 dB\n HLb -> Ls   +0.0 dB\n HRb -> Rs   +0.0 dB\n"
+    );
+}
+
+#[test]
+fn auro_ten_one_on_five_one_and_on_stereo() {
+    // Top spreads over the four corners at -6 dB; on stereo it goes through C.
+    assert_eq!(
+        printed(&AURO_TEN_ONE, &FIVE_ONE),
+        "   L -> L    +0.0 dB\n   R -> R    +0.0 dB\n   C -> C    +0.0 dB\n LFE -> LFE  +0.0 dB\n  \
+         Ls -> Ls   +0.0 dB\n  Rs -> Rs   +0.0 dB\n  HL -> L    +0.0 dB\n  HR -> R    +0.0 dB\n \
+         HLs -> Ls   +0.0 dB\n HRs -> Rs   +0.0 dB\n   T -> L    -6.0 dB\n   T -> R    -6.0 dB\n   \
+         T -> Ls   -6.0 dB\n   T -> Rs   -6.0 dB\n"
+    );
+    assert_eq!(
+        printed(&AURO_TEN_ONE, &STEREO_OUTPUTS),
+        "   L -> L    +0.0 dB\n   R -> R    +0.0 dB\n   C -> L    -3.0 dB\n   C -> R    -3.0 dB\n \
+         LFE -> L    -3.0 dB\n LFE -> R    -3.0 dB\n  Ls -> L    -3.0 dB\n  Rs -> R    -3.0 dB\n  \
+         HL -> L    +0.0 dB\n  HR -> R    +0.0 dB\n HLs -> L    -3.0 dB\n HRs -> R    -3.0 dB\n   \
+         T -> L    -3.0 dB\n   T -> R    -3.0 dB\n"
+    );
+}
+
+#[test]
+fn height_surrounds_fold_down_and_centre_heights_split_over_the_front_heights() {
+    assert_eq!(
+        printed(&[HeightLeftSurround, Top, HeightCenter], &FIVE_ONE_TWO),
+        " HLs -> Ls   +0.0 dB\n   T -> HL   -3.0 dB\n   T -> HR   -3.0 dB\n  \
+         HC -> HL   -3.0 dB\n  HC -> HR   -3.0 dB\n"
+    );
+}
+
+#[test]
+fn height_surrounds_fold_to_the_front_heights_without_a_rear_below() {
+    assert_eq!(
+        printed(
+            &[HeightLeftBack, HeightRightSurround],
+            &[Left, Right, HeightLeft, HeightRight]
+        ),
+        " HLb -> HL   +0.0 dB\n HRs -> HR   +0.0 dB\n"
+    );
+}
+
+#[test]
+fn backs_fold_into_surrounds_and_surrounds_to_the_front() {
+    assert_eq!(
+        printed(&[LeftBack, RightBack], &FIVE_ONE),
+        "  Lb -> Ls   +0.0 dB\n  Rb -> Rs   +0.0 dB\n"
+    );
+    assert_eq!(
+        printed(&[LeftSurround], &[Left, Right, LeftBack, RightBack]),
+        "  Ls -> L    -3.0 dB\n"
+    );
+}
+
+#[test]
+fn centre_surround_goes_to_the_rear_pair_or_to_l_and_r_at_minus_6_db() {
+    assert_eq!(
+        printed(&[CenterSurround], &FIVE_ONE),
+        "  Cs -> Ls   -3.0 dB\n  Cs -> Rs   -3.0 dB\n"
+    );
+    assert_eq!(
+        printed(&[CenterSurround], &STEREO_OUTPUTS),
+        "  Cs -> L    -6.0 dB\n  Cs -> R    -6.0 dB\n"
+    );
+}
+
+#[test]
+fn left_and_right_centre_split_with_the_centre_when_there_is_one() {
+    assert_eq!(
+        printed(&[LeftCenter, LeftWide], &FIVE_ONE),
+        "  LC -> C    -3.0 dB\n  LC -> L    -3.0 dB\n  Lw -> L    +0.0 dB\n"
+    );
+    assert_eq!(
+        printed(&[LeftCenter, LeftWide], &STEREO_OUTPUTS),
+        "  LC -> L    +0.0 dB\n  Lw -> L    +0.0 dB\n"
+    );
+}
+
+#[test]
+fn lfe_plays_on_an_lfe_output_whatever_the_lfe_setting() {
+    let left_out = DefaultDownmix {
+        lfe: LfeDownmix::LeftOut,
+        ..Default::default()
+    };
+    assert_eq!(
+        left_out.plan(&[LFE, LFE2], &FIVE_ONE).wires,
+        vec![rw(LFE, LFE, 1.0), rw(LFE2, LFE, 1.0)]
+    );
+}
+
+#[test]
+fn bottoms_fold_into_the_middle_layer_at_0_db() {
+    assert_eq!(
+        printed(&[BottomLeft, BottomCenter, BottomRightSurround], &FIVE_ONE),
+        "  BL -> L    +0.0 dB\n  BC -> C    +0.0 dB\n BRs -> Rs   +0.0 dB\n"
+    );
+}
+
 #[test]
 fn mono_plays_on_left_and_right_by_default_even_with_a_centre_output() {
-    let plan = StereoDownmix::default().plan(&[Mono], &FIVE_ONE);
+    let plan = DefaultDownmix::default().plan(&[Mono], &FIVE_ONE);
     assert_eq!(plan.wires, vec![rw(Mono, Left, 1.0), rw(Mono, Right, 1.0)]);
 }
 
 #[test]
 fn mono_plays_on_centre_when_configured_and_available() {
-    let engine = StereoDownmix::from(MonoTarget::CenterWhenAvailable);
+    let engine = DefaultDownmix::from(MonoTarget::CenterWhenAvailable);
     assert_eq!(
         engine.plan(&[Mono], &FIVE_ONE).wires,
         vec![rw(Mono, Center, 1.0)]
@@ -181,7 +327,7 @@ fn bind_wires_every_input_with_a_role() {
 
 #[test]
 fn bind_drops_wires_to_missing_outputs() {
-    let engine = StereoDownmix::from(MonoTarget::CenterWhenAvailable);
+    let engine = DefaultDownmix::from(MonoTarget::CenterWhenAvailable);
     let plan = engine.plan(&[Mono], &FIVE_ONE);
     assert_eq!(bind(&plan, &[Mono], &STEREO_OUTPUTS), vec![]);
 }

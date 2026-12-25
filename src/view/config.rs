@@ -334,8 +334,9 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                 });
             ui.end_row();
 
-            ui.label("LFE in the downmix")
-                .on_hover_text("LFE (and LFE2) channels in the stereo downmix.");
+            ui.label("LFE in the downmix").on_hover_text(
+                "LFE (and LFE2) channels in the downmix, when the output has no LFE.",
+            );
             let label = |lfe: LfeDownmix| match lfe {
                 LfeDownmix::MinusThreeDb => "-3 dB to L and R",
                 LfeDownmix::LeftOut => "Left out",

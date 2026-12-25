@@ -73,7 +73,7 @@ const OUTPUTS_HELP: &str = "Which speaker each output of the device feeds.
 fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
     use strum::IntoEnumIterator;
 
-    use crate::{audio::channel::Id, playback::output_labels::stereo_routing};
+    use crate::{audio::channel::Id, playback::output_labels::downmix_outputs};
 
     let test_output = model.playback.test_output();
     let mut new_test_output = test_output;
@@ -130,7 +130,7 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
                 }
             });
             if chosen != role {
-                output.labels.set(&device, nr_outputs, index, chosen);
+                output.set_label(nr_outputs, index, chosen);
             }
             ui.end_row();
         }
@@ -140,10 +140,10 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
             .actions
             .push(crate::model::action::Action::SetTestOutput(new_test_output));
     }
-    if stereo_routing(&roles).1 {
+    if downmix_outputs(&roles).1 {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            "No outputs labelled L and R: stereo plays on outputs 1 and 2.",
+            "No outputs labelled L and R: playback is stereo on outputs 1 and 2.",
         );
     }
 }
@@ -276,8 +276,8 @@ fn device_settings(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<Devi
             ui.end_row();
 
             ui.label("Channels").on_hover_text(
-                "Output channels to open. Playback is a stereo downmix on the outputs labelled \
-                 L and R (see Outputs); other outputs are silent for now.",
+                "Output channels to open. Playback is downmixed onto the labelled outputs (see \
+                 Outputs); unlabelled outputs are silent.",
             );
             let channels_label = |channels: Option<u16>| match channels {
                 None => "Automatic (stereo)".to_owned(),
