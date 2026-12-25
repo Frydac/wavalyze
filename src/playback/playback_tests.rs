@@ -379,3 +379,24 @@ fn a_missing_chosen_device_is_an_error_not_another_device() {
     assert!(playback.problem().is_some(), "the transport says why");
     assert!(!playback.close_if_stopped());
 }
+
+#[test]
+fn routing_applies_the_overrides_of_the_labelled_layout() {
+    // A device labelled R, L (swapped): the override for C to L lands on output 1.
+    let mut downmix = Downmix::default();
+    downmix
+        .overrides
+        .set(&[Id::Left, Id::Right], Id::Center, Id::Left, 0.0);
+    downmix.overrides.set(
+        &[Id::Left, Id::Right],
+        Id::Center,
+        Id::Right,
+        f32::NEG_INFINITY,
+    );
+    let routing = routing(
+        &[(Some(Id::Center), 0)],
+        &[Some(Id::Right), Some(Id::Left)],
+        &downmix,
+    );
+    assert_eq!(routing.wires, vec![downmix::Wire::new(0, 1, 1.0)]);
+}

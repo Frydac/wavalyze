@@ -22,7 +22,10 @@ use std::{ops::Range, sync::Arc};
 use anyhow::Result;
 
 use self::{
-    downmix::{DefaultDownmix, DownmixEngine, LfeDownmix, MonoTarget, bind, resolve_roles},
+    downmix::{
+        DefaultDownmix, Downmix, DownmixEngine, DownmixOverrides, LfeDownmix, MonoTarget, bind,
+        resolve_roles,
+    },
     mixer::{Mixer, Source, output_gains_for_input},
 };
 use crate::audio::{Id, buffer::BufferE, sample::Ix};
@@ -37,6 +40,8 @@ pub struct PlaybackConfig {
     pub mono: MonoTarget,
     /// What the downmix does with LFE when the output has no LFE.
     pub lfe: LfeDownmix,
+    /// The user's changes to the default downmix, per output layout.
+    pub downmix_overrides: DownmixOverrides,
     /// Page the view along when the playhead leaves it.
     pub follow_playhead: bool,
     /// Pause moves the play cursor to where playback stopped, so play resumes there. Off (the
@@ -179,11 +184,14 @@ impl OutputRate {
 }
 
 impl PlaybackConfig {
-    /// The default downmix these settings ask for.
-    pub fn downmix(&self) -> DefaultDownmix {
-        DefaultDownmix {
-            mono: self.mono,
-            lfe: self.lfe,
+    /// The downmix these settings ask for: the defaults with the user's changes.
+    pub fn downmix(&self) -> Downmix {
+        Downmix {
+            defaults: DefaultDownmix {
+                mono: self.mono,
+                lfe: self.lfe,
+            },
+            overrides: self.downmix_overrides.clone(),
         }
     }
 }
@@ -208,6 +216,7 @@ impl Default for PlaybackConfig {
             },
             lfe: LfeDownmix::default(),
             output: OutputConfig::default(),
+            downmix_overrides: DownmixOverrides::default(),
         }
     }
 }
@@ -279,13 +288,13 @@ pub struct Routing {
     pub fallback: bool,
 }
 
-/// The downmix ([`DefaultDownmix`]) of tracks given as (role, group) onto the labelled device
+/// The downmix ([`Downmix`]) of tracks given as (role, group) onto the labelled device
 /// outputs (L and R on the first two when none are labelled L and R). Tracks of one group come from one source; roles are resolved per group.
 /// `output_roles` has one entry per device output.
 pub fn routing(
     tracks: &[(Option<Id>, usize)],
     output_roles: &[Option<Id>],
-    downmix: DefaultDownmix,
+    downmix: &Downmix,
 ) -> Routing {
     let mut roles = vec![Id::Mono; tracks.len()];
     let mut groups: Vec<usize> = tracks.iter().map(|&(_, group)| group).collect();
@@ -331,7 +340,7 @@ pub fn routing(
 pub fn build_mixer(
     request: &PlayRequest,
     output_roles: &[Option<Id>],
-    downmix: impl Into<DefaultDownmix>,
+    downmix: impl Into<Downmix>,
     device_rate: u32,
 ) -> Result<Mixer> {
     let nr_outputs = output_roles.len();
@@ -339,7 +348,7 @@ pub fn build_mixer(
         request.tracks.iter().map(|t| (t.role, t.group)).collect();
     let Routing {
         wires, mono_wires, ..
-    } = routing(&tracks, output_roles, downmix.into());
+    } = routing(&tracks, output_roles, &downmix.into());
     let mut mixer = Mixer::new(nr_outputs);
     for (input, track) in request.tracks.iter().enumerate() {
         let mut source = Source::new(track.buffer.clone(), output_gains_for_input(&wires, input));
@@ -513,7 +522,7 @@ struct Active {
     /// Key and state of each mixer source, as sent to the engine.
     sources: Vec<(u64, SourceState)>,
     /// The downmix the mixer was built with.
-    downmix: DefaultDownmix,
+    downmix: Downmix,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -740,9 +749,9 @@ impl Playback {
     }
 
     /// Whether a stream plays with another downmix than `downmix`.
-    pub fn downmix_differs(&self, downmix: DefaultDownmix) -> bool {
+    pub fn downmix_differs(&self, downmix: &Downmix) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().is_some_and(|a| a.downmix != downmix);
+        return self.active.as_ref().is_some_and(|a| a.downmix != *downmix);
         #[cfg(target_arch = "wasm32")]
         {
             let _ = downmix;
@@ -956,7 +965,7 @@ impl Playback {
                     was_playing: false,
                     stop_expected: false,
                     sources: Vec::new(),
-                    downmix: DefaultDownmix::default(),
+                    downmix: Downmix::default(),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -970,7 +979,7 @@ impl Playback {
             let mixer = build_mixer(
                 &request,
                 &output_roles,
-                active.downmix,
+                active.downmix.clone(),
                 active.stream.sample_rate,
             )?;
             let fade_frames = config.fade_frames(active.stream.sample_rate);

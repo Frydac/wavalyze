@@ -291,7 +291,7 @@ impl Model {
         {
             // The downmix settings changed while playing: play on with a new mixer.
             let downmix = self.user_config.playback.downmix();
-            if self.playback.downmix_differs(downmix)
+            if self.playback.downmix_differs(&downmix)
                 && let Some(position) = self.playhead()
             {
                 tracing::info!("Downmix settings changed: playing on with {downmix:?}");
@@ -538,7 +538,7 @@ impl Model {
             .iter()
             .map(|&(_, _, role, group)| (role, group))
             .collect();
-        let routing = crate::playback::routing(&roles, &output_roles, config.downmix());
+        let routing = crate::playback::routing(&roles, &output_roles, &config.downmix());
         let mono = self.is_track_mono(track_id);
         let wires = if mono {
             &routing.mono_wires

@@ -355,3 +355,78 @@ fn channel_pair_ignores_missing_inputs() {
         vec![w(0, 0, 1.0)]
     );
 }
+
+#[test]
+fn layout_keys_ignore_the_output_order() {
+    assert_eq!(
+        DownmixOverrides::layout_key(&[Right, LFE, Left, Center]),
+        "L R C LFE"
+    );
+    assert_eq!(
+        DownmixOverrides::layout_key(&STEREO_OUTPUTS),
+        DownmixOverrides::layout_key(&[Right, Left])
+    );
+}
+
+#[test]
+fn overrides_change_add_and_remove_wires_of_their_layout_only() {
+    let mut downmix = Downmix::default();
+    downmix.overrides.set(&STEREO_OUTPUTS, Center, Left, -6.0);
+    downmix
+        .overrides
+        .set(&[Right, Left], Center, Right, f32::NEG_INFINITY);
+    downmix
+        .overrides
+        .set(&STEREO_OUTPUTS, LeftSurround, Right, 0.0);
+    let plan = downmix.plan(&[Center, LeftSurround], &STEREO_OUTPUTS);
+    assert_eq!(
+        plan.to_string(),
+        "   C -> L    -6.0 dB\n  Ls -> L    -3.0 dB\n  Ls -> R    +0.0 dB\n"
+    );
+    // Another layout keeps its defaults.
+    assert_eq!(
+        downmix.plan(&[Center], &FIVE_ONE).wires,
+        vec![rw(Center, Center, 1.0)]
+    );
+    // A cell for an input role that is not playing adds nothing.
+    assert_eq!(downmix.plan(&[Left], &STEREO_OUTPUTS).wires.len(), 1);
+}
+
+#[test]
+fn overrides_reset_per_cell_and_per_layout() {
+    let mut overrides = DownmixOverrides::default();
+    overrides.set(&STEREO_OUTPUTS, Center, Left, -6.0);
+    overrides.set(&STEREO_OUTPUTS, Center, Right, -6.0);
+    assert_eq!(overrides.get(&STEREO_OUTPUTS, Center, Left), Some(-6.0));
+    overrides.reset(&STEREO_OUTPUTS, Center, Left);
+    assert_eq!(overrides.get(&STEREO_OUTPUTS, Center, Left), None);
+    assert_eq!(overrides.cells(&STEREO_OUTPUTS).len(), 1);
+    overrides.reset_layout(&STEREO_OUTPUTS);
+    assert_eq!(
+        overrides,
+        DownmixOverrides::default(),
+        "no empty layout left"
+    );
+}
+
+#[test]
+fn overrides_round_trip_in_toml_with_not_connected_as_minus_inf() {
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct Wrapper {
+        overrides: DownmixOverrides,
+    }
+    let mut overrides = DownmixOverrides::default();
+    overrides.set(&FIVE_ONE, HeightLeft, Left, -3.0);
+    overrides.set(&FIVE_ONE, Top, Center, f32::NEG_INFINITY);
+    let text = toml::to_string(&Wrapper { overrides }).unwrap();
+    assert_eq!(
+        text,
+        "[overrides.\"L R C LFE Ls Rs\"]\n\"HL>L\" = -3.0\n\"T>C\" = -inf\n"
+    );
+    let back: Wrapper = toml::from_str(&text).unwrap();
+    assert_eq!(
+        back.overrides.get(&FIVE_ONE, Top, Center),
+        Some(f32::NEG_INFINITY)
+    );
+    assert_eq!(back.overrides.cells(&FIVE_ONE).len(), 2);
+}

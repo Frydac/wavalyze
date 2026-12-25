@@ -143,7 +143,7 @@ impl OutputLabels {
     }
 }
 
-fn role_from_short_name(name: &str) -> Option<Id> {
+pub(crate) fn role_from_short_name(name: &str) -> Option<Id> {
     Id::iter().find(|id| id.short_name() == name)
 }
 

@@ -8,11 +8,17 @@
 //!   channels, by index), giving the index-level [`Wire`]s the mixer applies. Manual overrides such
 //!   as [`ChannelPair`] (and later the speaker grid) produce index wires directly.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio::{Id, db::gain_to_db};
+use crate::{
+    audio::{
+        Id,
+        db::{db_to_gain, gain_to_db},
+    },
+    playback::output_labels::role_from_short_name,
+};
 
 /// -3 dB as a linear gain (1/√2).
 pub const MINUS_3_DB: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -476,6 +482,130 @@ impl<'a> Cascade<'a> {
         if self.todo(Center) {
             self.step(Center, &[(Left, MINUS_3_DB), (Right, MINUS_3_DB)]);
         }
+    }
+}
+
+/// The user's changes to the default downmix, per output layout (the set of output roles, so
+/// devices labelled alike share them). Only changed cells are kept: a gain in dB, `-inf` for not
+/// connected. Stored as `"layout" = { "C>L" = -3.0 }`, layout roles in channel id order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DownmixOverrides(BTreeMap<String, BTreeMap<String, f32>>);
+
+impl DownmixOverrides {
+    /// Key of an output layout: its roles in channel id order, by short name.
+    pub fn layout_key(outputs: &[Id]) -> String {
+        let mut roles = outputs.to_vec();
+        roles.sort_by_key(|&id| id as u32);
+        roles.dedup();
+        roles
+            .iter()
+            .map(Id::short_name)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn cell_key(from: Id, to: Id) -> String {
+        format!("{}>{}", from.short_name(), to.short_name())
+    }
+
+    /// The changed cells for the layout `outputs`: (from, to, linear gain; 0: not connected).
+    pub fn cells(&self, outputs: &[Id]) -> Vec<(Id, Id, f32)> {
+        let Some(cells) = self.0.get(&Self::layout_key(outputs)) else {
+            return vec![];
+        };
+        cells
+            .iter()
+            .filter_map(|(key, &db)| {
+                let (from, to) = key.split_once('>')?;
+                let from = role_from_short_name(from)?;
+                let to = role_from_short_name(to)?;
+                Some((from, to, db_to_gain(db)))
+            })
+            .collect()
+    }
+
+    /// The changed gain from `from` to `to` in dB (`-inf`: not connected), if any.
+    pub fn get(&self, outputs: &[Id], from: Id, to: Id) -> Option<f32> {
+        self.0
+            .get(&Self::layout_key(outputs))?
+            .get(&Self::cell_key(from, to))
+            .copied()
+    }
+
+    /// Change one cell: a gain in dB, `-inf` for not connected.
+    pub fn set(&mut self, outputs: &[Id], from: Id, to: Id, db: f32) {
+        self.0
+            .entry(Self::layout_key(outputs))
+            .or_default()
+            .insert(Self::cell_key(from, to), db);
+    }
+
+    /// Back to the default for one cell.
+    pub fn reset(&mut self, outputs: &[Id], from: Id, to: Id) {
+        let key = Self::layout_key(outputs);
+        if let Some(cells) = self.0.get_mut(&key) {
+            cells.remove(&Self::cell_key(from, to));
+            if cells.is_empty() {
+                self.0.remove(&key);
+            }
+        }
+    }
+
+    /// Back to the defaults for the whole layout.
+    pub fn reset_layout(&mut self, outputs: &[Id]) {
+        self.0.remove(&Self::layout_key(outputs));
+    }
+}
+
+/// The downmix as played: the defaults with the user's changes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Downmix {
+    pub defaults: DefaultDownmix,
+    pub overrides: DownmixOverrides,
+}
+
+impl From<DefaultDownmix> for Downmix {
+    fn from(defaults: DefaultDownmix) -> Self {
+        Self {
+            defaults,
+            overrides: DownmixOverrides::default(),
+        }
+    }
+}
+
+impl From<MonoTarget> for Downmix {
+    fn from(mono: MonoTarget) -> Self {
+        DefaultDownmix::from(mono).into()
+    }
+}
+
+impl DownmixEngine for Downmix {
+    fn plan(&self, inputs: &[Id], outputs: &[Id]) -> DownmixPlan {
+        let mut plan = self.defaults.plan(inputs, outputs);
+        for (from, to, gain) in self.overrides.cells(outputs) {
+            if !inputs.contains(&from) || !outputs.contains(&to) {
+                continue;
+            }
+            let existing = plan.wires.iter().position(|w| w.from == from && w.to == to);
+            match (existing, gain > 0.0) {
+                (Some(i), true) => plan.wires[i].gain = gain,
+                (Some(i), false) => {
+                    plan.wires.remove(i);
+                }
+                (None, true) => {
+                    // After the role's other wires, to keep the plan grouped by role.
+                    let at = plan
+                        .wires
+                        .iter()
+                        .rposition(|w| w.from == from)
+                        .map_or(plan.wires.len(), |i| i + 1);
+                    plan.wires.insert(at, RoleWire::new(from, to, gain));
+                }
+                (None, false) => {}
+            }
+        }
+        plan
     }
 }
 
