@@ -8,6 +8,8 @@
 
 use crate::{model::config::OpenMode, wav::ReadConfig};
 
+// Only the Unix socket uses the message format; elsewhere it is kept for its tests.
+#[cfg_attr(not(unix), allow(dead_code))]
 const HEADER: &str = "wavalyze open 1";
 
 /// Files a later `wavalyze` call sent.
@@ -18,6 +20,7 @@ pub struct OpenMessage {
     pub files: Vec<ReadConfig>,
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 impl OpenMessage {
     fn encode(&self) -> anyhow::Result<String> {
         let mode = match self.mode {
