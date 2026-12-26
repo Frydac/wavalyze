@@ -91,7 +91,8 @@ pub enum MonoTarget {
 /// What the downmix does with LFE channels when the output has no LFE.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LfeDownmix {
-    /// -3 dB to L and R; with both LFE and LFE2, LFE to L and LFE2 to R.
+    /// -3 dB to L and R, also with both LFE and LFE2: a default depends only on the output
+    /// layout, as the user's changes do (see [`DownmixOverrides`]).
     #[default]
     MinusThreeDb,
     /// Not heard.
@@ -156,7 +157,7 @@ impl DownmixEngine for DefaultDownmix {
             } else {
                 match from {
                     Id::Mono => self.mono_targets(outputs),
-                    Id::LFE | Id::LFE2 => self.lfe_targets(from, inputs, outputs),
+                    Id::LFE | Id::LFE2 => self.lfe_targets(from, outputs),
                     _ => fold(from, outputs),
                 }
             };
@@ -179,17 +180,13 @@ impl DefaultDownmix {
         }
     }
 
-    fn lfe_targets(&self, from: Id, inputs: &[Id], outputs: &[Id]) -> Vec<(Id, f32)> {
+    fn lfe_targets(&self, from: Id, outputs: &[Id]) -> Vec<(Id, f32)> {
         let other = if from == Id::LFE { Id::LFE2 } else { Id::LFE };
         if outputs.contains(&other) {
             return vec![(other, 1.0)];
         }
         match self.lfe {
             LfeDownmix::LeftOut => vec![],
-            LfeDownmix::MinusThreeDb if inputs.contains(&other) => {
-                let side = if from == Id::LFE { Id::Left } else { Id::Right };
-                vec![(side, MINUS_3_DB)]
-            }
             LfeDownmix::MinusThreeDb => vec![(Id::Left, MINUS_3_DB), (Id::Right, MINUS_3_DB)],
         }
     }

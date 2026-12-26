@@ -179,7 +179,7 @@ how roles are found):
 | L, R, Lc, Rc, Lw, Rw | Their side at 0 dB |
 | C, Cs, and centred heights and bottoms | L and R at -3 dB |
 | Surrounds, backs, heights and bottoms | Their side at -3 dB |
-| LFE | L and R at -3 dB; with LFE2 too: LFE to L and LFE2 to R, each at -3 dB |
+| LFE | L and R at -3 dB (LFE2 too) |
 | Mono | L and R at 0 dB, or C (setting below) |
 
 Tracks without a role: two such tracks of one file play as L and R; any other track without a

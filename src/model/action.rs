@@ -4,9 +4,9 @@
 //! added or removed while the UI is still rendering them.
 
 use crate::{
-    audio::BufferId,
+    audio::{BufferId, Id},
     model::{
-        PixelCoord,
+        Model, PixelCoord,
         hover_info::HoverInfoE,
         jobs,
         selection_info::SelectionInfoE,
@@ -283,6 +283,21 @@ pub enum Action {
     SetMasterGain(f32),
     /// Clear the held peak (and the clip light).
     ResetPeak,
+    /// Change how `from_role` (an input role) plays on `to_role` (an output role) in the
+    /// current output layout's downmix: a gain in dB, `None` for not connected. A value equal
+    /// to the default removes the change (see [`Model::set_downmix_cell`]). Saved.
+    SetDownmixCell {
+        from_role: Id,
+        to_role: Id,
+        db: Option<f32>,
+    },
+    /// Back to the default for one cell of the current output layout's downmix. Saved.
+    ResetDownmixCell {
+        from_role: Id,
+        to_role: Id,
+    },
+    /// Back to the defaults for the whole current output layout. Saved.
+    ResetDownmixLayout,
 
     // Selection and hover
     /// Update the shared sample-range selection.
@@ -318,7 +333,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn process(self, model: &mut crate::model::Model) -> Result<()> {
+    pub fn process(self, model: &mut Model) -> Result<()> {
         self.log_debug();
 
         match self {
@@ -543,6 +558,17 @@ impl Action {
                 }
             }
             Action::ResetPeak => model.playback.reset_peak(),
+            Action::SetDownmixCell {
+                from_role,
+                to_role,
+                db,
+            } => change_downmix(model, |model| {
+                model.set_downmix_cell(from_role, to_role, db);
+            }),
+            Action::ResetDownmixCell { from_role, to_role } => change_downmix(model, |model| {
+                model.reset_downmix_cell(from_role, to_role);
+            }),
+            Action::ResetDownmixLayout => change_downmix(model, Model::reset_downmix_layout),
             Action::ToggleSelected(flag) => model.toggle_selected(flag),
             Action::ToggleAllMono => {
                 let playback = &mut model.user_config.playback;
@@ -919,6 +945,15 @@ impl Action {
             ),
             action => tracing::debug!(?action, "Processing action"),
         }
+    }
+}
+
+/// Change the downmix overrides with `change`, and save the config when they changed.
+fn change_downmix(model: &mut Model, change: impl FnOnce(&mut Model)) {
+    let before = model.user_config.playback.downmix_overrides.clone();
+    change(model);
+    if model.user_config.playback.downmix_overrides != before {
+        model.user_config.save_to_storage();
     }
 }
 

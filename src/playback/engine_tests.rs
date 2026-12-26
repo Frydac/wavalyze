@@ -92,6 +92,15 @@ fn replaced_mixers_are_returned_for_freeing() {
     assert_eq!(engine.garbage.slots(), 2);
     engine.collect_garbage();
     assert_eq!(engine.garbage.slots(), 0);
+    // So do the wires a downmix change replaces.
+    engine
+        .send(Command::SetWires(Box::new(Wires {
+            outputs: vec![Vec::new()],
+            mono_outputs: vec![Vec::new()],
+        })))
+        .unwrap();
+    block(&mut callback, 1);
+    assert!(matches!(engine.garbage.pop(), Ok(Garbage::Wires(_))));
 }
 
 #[test]

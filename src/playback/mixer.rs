@@ -45,6 +45,13 @@ pub struct Source {
     pub mono: bool,
     /// Current share of `mono_outputs`, 0..=1, moving towards `mono`.
     pub mono_mix: f32,
+    /// New wires while a downmix change crossfades to them (see [`Mixer::set_wires`]);
+    /// afterwards they swap with `outputs` and `mono_outputs`.
+    pub next_outputs: Vec<OutputGain>,
+    pub next_mono_outputs: Vec<OutputGain>,
+    /// Whether a crossfade to the next wires runs, and its share of them, 0..=1.
+    pub rewiring: bool,
+    pub rewire_mix: f32,
     /// Set when a [`ResampledGroup`] reads this source; the direct path then skips it.
     pub resampled: bool,
 }
@@ -63,9 +70,31 @@ impl Source {
             mono_outputs: Vec::new(),
             mono: false,
             mono_mix: 0.0,
+            next_outputs: Vec::new(),
+            next_mono_outputs: Vec::new(),
+            rewiring: false,
+            rewire_mix: 0.0,
             resampled: false,
         }
     }
+
+    /// End a crossfade to the next wires: they become the wires. The old ones stay in
+    /// `next_*`, so nothing is freed here.
+    fn finish_rewiring(&mut self) {
+        if self.rewiring {
+            std::mem::swap(&mut self.outputs, &mut self.next_outputs);
+            std::mem::swap(&mut self.mono_outputs, &mut self.next_mono_outputs);
+            self.rewiring = false;
+            self.rewire_mix = 0.0;
+        }
+    }
+}
+
+/// New downmix wires for every source of a mixer, in source order, for [`Mixer::set_wires`].
+#[derive(Debug, Default)]
+pub struct Wires {
+    pub outputs: Vec<Vec<OutputGain>>,
+    pub mono_outputs: Vec<Vec<OutputGain>>,
 }
 
 /// Sums sources into `nr_outputs` interleaved channels. Positions are output (device) frames.
@@ -167,10 +196,30 @@ impl Mixer {
         }
     }
 
-    /// Start every source at its audibility, mono state and gain, without a ramp (for a new
-    /// mixer).
+    /// Crossfade every source to new wires over the fade length (see
+    /// [`Self::set_ramp_frames`]), so a downmix change plays on without a restart. A crossfade
+    /// still running ends at once. Does not allocate: the vectors are swapped, and `wires`
+    /// gets the old ones back, to be freed elsewhere. Sources without new wires keep theirs.
+    pub fn set_wires(&mut self, wires: &mut Wires) {
+        for (ix, source) in self.sources.iter_mut().enumerate() {
+            let (Some(outputs), Some(mono_outputs)) =
+                (wires.outputs.get_mut(ix), wires.mono_outputs.get_mut(ix))
+            else {
+                continue;
+            };
+            source.finish_rewiring();
+            std::mem::swap(&mut source.next_outputs, outputs);
+            std::mem::swap(&mut source.next_mono_outputs, mono_outputs);
+            source.rewiring = true;
+            source.rewire_mix = 0.0;
+        }
+    }
+
+    /// Start every source at its audibility, mono state, gain and wires, without a ramp (for a
+    /// new mixer).
     pub fn settle_levels(&mut self) {
         for source in &mut self.sources {
+            source.finish_rewiring();
             source.gain = source.gain_target;
             source.level = if source.audible { 1.0 } else { 0.0 };
             source.mono_mix = if source.mono { 1.0 } else { 0.0 };
@@ -258,9 +307,9 @@ impl Mixer {
                 let mut levels = Levels::new(source, self.master_gain, ramp_step);
                 let samples = &self.group_scratch[m * stride..m * stride + nr_frames];
                 for (frame, value) in samples.iter().enumerate() {
-                    let (gain, mix) = levels.next();
+                    let (gain, mix, rewire) = levels.next();
                     let out_frame = &mut out[frame * nr_outputs..(frame + 1) * nr_outputs];
-                    add_frame(out_frame, value * gain, source, mix);
+                    add_frame(out_frame, value * gain, source, mix, rewire);
                 }
                 levels.store(source);
             }
@@ -273,13 +322,15 @@ fn is_silent(source: &Source) -> bool {
     !source.audible && source.level == 0.0
 }
 
-/// A source's gain and mono share per frame, while they ramp towards its audibility, mono
-/// state and gain.
+/// A source's gain, mono share and share of its next wires per frame, while they ramp towards
+/// its audibility, mono state, gain and next wires.
 struct Levels {
     level: f32,
     target: f32,
     mix: f32,
     mix_target: f32,
+    rewire: f32,
+    rewire_target: f32,
     step: f32,
     gain: f32,
     gain_target: f32,
@@ -294,6 +345,8 @@ impl Levels {
             target: if source.audible { 1.0 } else { 0.0 },
             mix: source.mono_mix,
             mix_target: if source.mono { 1.0 } else { 0.0 },
+            rewire: source.rewire_mix,
+            rewire_target: if source.rewiring { 1.0 } else { 0.0 },
             step,
             gain: source.gain,
             gain_target: source.gain_target,
@@ -302,20 +355,29 @@ impl Levels {
         }
     }
 
-    /// The gain and mono share of the next frame.
-    fn next(&mut self) -> (f32, f32) {
+    /// The gain, mono share and share of the next wires of the next frame.
+    fn next(&mut self) -> (f32, f32, f32) {
         self.level = ramp(self.level, self.target, self.step);
         self.mix = ramp(self.mix, self.mix_target, self.step);
+        self.rewire = ramp(self.rewire, self.rewire_target, self.step);
         if self.gain != self.gain_target {
             self.gain = ramp(self.gain, self.gain_target, self.gain_step);
         }
-        (self.gain * self.master_gain * self.level, self.mix)
+        (
+            self.gain * self.master_gain * self.level,
+            self.mix,
+            self.rewire,
+        )
     }
 
     fn store(&self, source: &mut Source) {
         source.gain = self.gain;
         source.level = self.level;
         source.mono_mix = self.mix;
+        source.rewire_mix = self.rewire;
+        if self.rewire >= 1.0 {
+            source.finish_rewiring();
+        }
     }
 }
 
@@ -328,8 +390,9 @@ fn ramp(value: f32, target: f32, step: f32) -> f32 {
 }
 
 /// Add one sample of a source to an output frame: through its downmix wires, its mono wires,
-/// or a crossfade (`mix` is the mono share).
-fn add_frame(out_frame: &mut [f32], value: f32, source: &Source, mix: f32) {
+/// or a crossfade (`mix` is the mono share). While rewiring, `rewire` is the share of the next
+/// wires.
+fn add_frame(out_frame: &mut [f32], value: f32, source: &Source, mix: f32, rewire: f32) {
     let mut add = |outputs: &[OutputGain], value: f32| {
         for output in outputs {
             if let Some(sample) = out_frame.get_mut(output.output) {
@@ -337,11 +400,20 @@ fn add_frame(out_frame: &mut [f32], value: f32, source: &Source, mix: f32) {
             }
         }
     };
+    let (downmix, mono) = (value * (1.0 - mix), value * mix);
+    let mut add_pair = |current: &[OutputGain], next: &[OutputGain], value: f32| {
+        if rewire < 1.0 {
+            add(current, value * (1.0 - rewire));
+        }
+        if rewire > 0.0 {
+            add(next, value * rewire);
+        }
+    };
     if mix < 1.0 {
-        add(&source.outputs, value * (1.0 - mix));
+        add_pair(&source.outputs, &source.next_outputs, downmix);
     }
     if mix > 0.0 {
-        add(&source.mono_outputs, value * mix);
+        add_pair(&source.mono_outputs, &source.next_mono_outputs, mono);
     }
 }
 
@@ -358,14 +430,14 @@ fn add_direct<T: Sample>(
 ) {
     for frame in 0..nr_frames {
         // Every frame advances the ramps, also outside the buffer.
-        let (gain, mix) = levels.next();
+        let (gain, mix, rewire) = levels.next();
         let local = first_local + frame as Ix;
         if local < 0 || local >= data.len() as Ix {
             continue;
         }
         let value = data[local as usize].to_norm(bit_depth) as f32 * gain;
         let out_frame = &mut out[frame * nr_outputs..(frame + 1) * nr_outputs];
-        add_frame(out_frame, value, source, mix);
+        add_frame(out_frame, value, source, mix, rewire);
     }
 }
 

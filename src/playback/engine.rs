@@ -2,15 +2,15 @@
 //!
 //! The UI side ([`Engine`]) sends [`Command`]s through a lock-free queue; the audio side
 //! ([`Callback`]) applies them at the start of each block, renders the [`Mixer`] and publishes the
-//! playhead through atomics. A replaced mixer is sent back through a second queue so that it is
-//! freed on the UI thread, not in the audio callback. Device-free, so tested offline.
+//! playhead through atomics. A replaced mixer or replaced wires are sent back through a second
+//! queue so that they are freed on the UI thread, not in the audio callback. Device-free, so tested offline.
 
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
 };
 
-use super::mixer::Mixer;
+use super::mixer::{Mixer, Wires};
 use crate::audio::sample::Ix;
 
 const COMMAND_CAPACITY: usize = 256;
@@ -26,6 +26,9 @@ pub enum Command {
     Seek(Ix),
     /// Replace the mixer (tracks, wires, gains). Playback position is kept.
     SetMixer(Box<Mixer>),
+    /// Crossfade the mixer's sources to new downmix wires over the fade length, see
+    /// [`Mixer::set_wires`].
+    SetWires(Box<Wires>),
     /// Fade length in frames for start, stop and seek; 0 switches instantly.
     SetFadeFrames(u32),
     /// Play only `region` (stop at its end, or jump back to its start when looping). With no
@@ -60,6 +63,13 @@ pub struct Region {
     pub end: Ix,
 }
 
+/// What the audio side hands back to be freed on the UI thread.
+#[derive(Debug)]
+pub enum Garbage {
+    Mixer(#[allow(dead_code)] Box<Mixer>),
+    Wires(#[allow(dead_code)] Box<Wires>),
+}
+
 /// What happens when a fade-out reaches silence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum AfterFadeOut {
@@ -86,7 +96,7 @@ struct Shared {
 #[derive(Debug)]
 pub struct Engine {
     commands: rtrb::Producer<Command>,
-    garbage: rtrb::Consumer<Box<Mixer>>,
+    garbage: rtrb::Consumer<Garbage>,
     shared: Arc<Shared>,
 }
 
@@ -105,7 +115,7 @@ pub struct Callback {
     mixer: Box<Mixer>,
     end: Ix,
     commands: rtrb::Consumer<Command>,
-    garbage: rtrb::Producer<Box<Mixer>>,
+    garbage: rtrb::Producer<Garbage>,
     shared: Arc<Shared>,
     playing: bool,
     position: Ix,
@@ -180,7 +190,7 @@ impl Engine {
             .map_err(|_| anyhow::anyhow!("playback command queue is full"))
     }
 
-    /// Free mixers the audio side has replaced.
+    /// Free mixers and wires the audio side has replaced.
     pub fn collect_garbage(&mut self) {
         while self.garbage.pop().is_ok() {}
     }
@@ -485,7 +495,12 @@ impl Callback {
                 self.end = mixer.end();
                 let old = std::mem::replace(&mut self.mixer, mixer);
                 // If the UI has not collected garbage for a while, free here as a last resort.
-                let _ = self.garbage.push(old);
+                let _ = self.garbage.push(Garbage::Mixer(old));
+            }
+            Command::SetWires(mut wires) => {
+                self.mixer.set_wires(&mut wires);
+                // As for a mixer: if the queue is full, the old wires are freed here.
+                let _ = self.garbage.push(Garbage::Wires(wires));
             }
             Command::SetFadeFrames(frames) => {
                 self.fade_frames = frames;

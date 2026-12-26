@@ -47,18 +47,23 @@ fn five_one_plan_uses_itu_gains_and_lfe_at_minus_3_db() {
 }
 
 #[test]
-fn lfe_can_be_left_out_and_lfe2_takes_the_right_side() {
+fn lfe_can_be_left_out_and_lfe2_does_not_change_where_lfe_plays() {
     let left_out = DefaultDownmix {
         lfe: LfeDownmix::LeftOut,
         ..Default::default()
     };
     let plan = left_out.plan(&[LFE, LFE2], &STEREO_OUTPUTS);
     assert!(plan.wires.is_empty());
+    // A default depends only on the output layout, as the overrides do.
     assert_eq!(
         stereo_plan(&[LFE, LFE2]).wires,
-        vec![rw(LFE, Left, M3), rw(LFE2, Right, M3)]
+        vec![
+            rw(LFE, Left, M3),
+            rw(LFE, Right, M3),
+            rw(LFE2, Left, M3),
+            rw(LFE2, Right, M3)
+        ]
     );
-    // LFE2 alone (no LFE): both sides.
     assert_eq!(
         stereo_plan(&[LFE2]).wires,
         vec![rw(LFE2, Left, M3), rw(LFE2, Right, M3)]

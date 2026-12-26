@@ -521,8 +521,11 @@ struct Active {
     stop_expected: bool,
     /// Key and state of each mixer source, as sent to the engine.
     sources: Vec<(u64, SourceState)>,
-    /// The downmix the mixer was built with.
+    /// The downmix the mixer plays with, and what it routes: each source's (role, group) and
+    /// each device output's role, so [`Playback::set_downmix`] can rewire the sources.
     downmix: Downmix,
+    tracks: Vec<(Option<Id>, usize)>,
+    output_roles: output_labels::OutputRoles,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -748,6 +751,34 @@ impl Playback {
         return None;
     }
 
+    /// Play on with `downmix`: the sources crossfade to its wires over the fade length, without
+    /// a new mixer or a seek. Nothing happens without a stream.
+    pub fn set_downmix(&mut self, downmix: Downmix) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(active) = &mut self.active {
+            let Routing {
+                wires, mono_wires, ..
+            } = routing(&active.tracks, &active.output_roles, &downmix);
+            let inputs = 0..active.tracks.len();
+            let new_wires = mixer::Wires {
+                outputs: inputs
+                    .clone()
+                    .map(|input| output_gains_for_input(&wires, input))
+                    .collect(),
+                mono_outputs: inputs
+                    .map(|input| output_gains_for_input(&mono_wires, input))
+                    .collect(),
+            };
+            active
+                .engine
+                .send(engine::Command::SetWires(Box::new(new_wires)))?;
+            active.downmix = downmix;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = downmix;
+        Ok(())
+    }
+
     /// Whether a stream plays with another downmix than `downmix`.
     pub fn downmix_differs(&self, downmix: &Downmix) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
@@ -966,6 +997,8 @@ impl Playback {
                     stop_expected: false,
                     sources: Vec::new(),
                     downmix: Downmix::default(),
+                    tracks: Vec::new(),
+                    output_roles: Vec::new(),
                 });
             }
             let active = self.active.as_mut().expect("stream opened above");
@@ -976,6 +1009,8 @@ impl Playback {
                 )))?;
             let (output_roles, _) = config.output.output_roles(active.stream.nr_outputs);
             active.downmix = config.downmix();
+            active.tracks = request.tracks.iter().map(|t| (t.role, t.group)).collect();
+            active.output_roles = output_roles.clone();
             let mixer = build_mixer(
                 &request,
                 &output_roles,

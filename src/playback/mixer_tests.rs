@@ -168,6 +168,61 @@ fn mono_crossfades_between_the_downmix_and_the_mono_wires() {
     assert_eq!(render(&mut mixer, 0, 1), vec![0.5, 0.0]);
 }
 
+fn new_wires(outputs: Vec<OutputGain>, mono_outputs: Vec<OutputGain>) -> Wires {
+    Wires {
+        outputs: vec![outputs],
+        mono_outputs: vec![mono_outputs],
+    }
+}
+
+#[test]
+fn new_wires_crossfade_and_return_the_old_ones() {
+    let mut mixer = Mixer::new(2);
+    mixer
+        .sources
+        .push(Source::new(f32_buffer(&[1.0; 8]), vec![out_gain(0, 1.0)]));
+    mixer.set_ramp_frames(2);
+    assert_eq!(render(&mut mixer, 0, 1), vec![1.0, 0.0]);
+    // A wire changes gain, another one is added.
+    let mut wires = new_wires(vec![out_gain(0, 0.5), out_gain(1, 1.0)], Vec::new());
+    mixer.set_wires(&mut wires);
+    assert_eq!(
+        render(&mut mixer, 1, 3),
+        vec![0.75, 0.5, 0.5, 1.0, 0.5, 1.0]
+    );
+    let source = &mixer.sources[0];
+    assert!(!source.rewiring);
+    assert_eq!(source.outputs, vec![out_gain(0, 0.5), out_gain(1, 1.0)]);
+    // The caller got empty vectors back; the old wires stay in the source until the next change.
+    assert_eq!(wires.outputs, vec![Vec::new()]);
+    assert_eq!(source.next_outputs, vec![out_gain(0, 1.0)]);
+}
+
+#[test]
+fn new_wires_during_a_crossfade_end_it_and_reach_the_mono_wires() {
+    let mut mixer = Mixer::new(2);
+    let mut source = Source::new(f32_buffer(&[1.0; 8]), vec![out_gain(0, 1.0)]);
+    source.mono_outputs = vec![out_gain(0, 1.0)];
+    source.mono = true;
+    mixer.sources.push(source);
+    mixer.set_ramp_frames(4);
+    mixer.settle_levels();
+    mixer.set_wires(&mut new_wires(
+        vec![out_gain(0, 0.5)],
+        vec![out_gain(1, 1.0)],
+    ));
+    assert_eq!(render(&mut mixer, 0, 1), vec![0.75, 0.25]);
+    // The running crossfade ends: the second change starts from the first one's wires.
+    mixer.set_wires(&mut new_wires(
+        vec![out_gain(0, 0.5)],
+        vec![out_gain(1, 0.5)],
+    ));
+    assert_eq!(render(&mut mixer, 1, 1), vec![0.0, 0.875]);
+    // A new mixer starts on its wires.
+    mixer.settle_levels();
+    assert_eq!(mixer.sources[0].mono_outputs, vec![out_gain(1, 0.5)]);
+}
+
 #[test]
 fn outputs_beyond_the_mixer_are_ignored() {
     let mut mixer = Mixer::new(1);

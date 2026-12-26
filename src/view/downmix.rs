@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::{
     audio::{Id, db::gain_to_db},
-    model::{DownmixCell, Model},
+    model::{Action, DownmixCell, Model},
 };
 
 /// A cell at or below this shows and plays as not connected.
@@ -14,15 +14,15 @@ const OFF_DB: f32 = -60.0;
 const MAX_DB: f32 = 12.0;
 /// What a cell shows when not connected.
 const OFF_TEXT: &str = "·";
-/// A change is applied when the drag ends, or this long after the last scroll step, as each
-/// applied change rebuilds the mixer while playing.
+/// A change is applied when the drag ends, or this long after the last scroll step or typed
+/// value: while playing, each applied change crossfades to the new wires.
 const SETTLE: Duration = Duration::from_millis(300);
 
 /// A cell being dragged or scrolled, not applied yet.
 #[derive(Debug, Clone, Copy)]
 struct Pending {
-    from: Id,
-    to: Id,
+    from_role: Id,
+    to_role: Id,
     db: f32,
     dragging: bool,
     since: f64,
@@ -40,7 +40,6 @@ impl DownmixWindow {
         if !self.open {
             return;
         }
-        let before = model.user_config.playback.downmix_overrides.clone();
         let mut open = self.open;
         egui::Window::new("Downmix")
             .open(&mut open)
@@ -50,9 +49,6 @@ impl DownmixWindow {
         self.open = open;
         if !open {
             self.apply_pending(model, f64::INFINITY);
-        }
-        if model.user_config.playback.downmix_overrides != before {
-            model.user_config.save_to_storage();
         }
     }
 
@@ -93,7 +89,7 @@ impl DownmixWindow {
                     ));
                     if ui.button("Reset this layout").clicked() {
                         self.pending = None;
-                        model.reset_downmix_layout();
+                        model.actions.push(Action::ResetDownmixLayout);
                         ui.close_menu();
                     }
                 });
@@ -120,12 +116,12 @@ impl DownmixWindow {
                         ));
                     }
                     ui.end_row();
-                    for (row, &from) in matrix.rows.iter().enumerate() {
-                        ui.strong(from.short_name())
-                            .on_hover_text(from.long_name().to_owned());
-                        for (column, &(_, to)) in matrix.outputs.iter().enumerate() {
+                    for (row, &from_role) in matrix.rows.iter().enumerate() {
+                        ui.strong(from_role.short_name())
+                            .on_hover_text(from_role.long_name().to_owned());
+                        for (column, &(_, to_role)) in matrix.outputs.iter().enumerate() {
                             let cell = matrix.cells[row][column];
-                            self.cell_ui(ui, model, from, to, cell, now);
+                            self.cell_ui(ui, model, from_role, to_role, cell, now);
                         }
                         ui.end_row();
                     }
@@ -145,12 +141,14 @@ impl DownmixWindow {
         &mut self,
         ui: &mut egui::Ui,
         model: &mut Model,
-        from: Id,
-        to: Id,
+        from_role: Id,
+        to_role: Id,
         cell: DownmixCell,
         now: f64,
     ) {
-        let pending = self.pending.filter(|p| p.from == from && p.to == to);
+        let pending = self
+            .pending
+            .filter(|p| p.from_role == from_role && p.to_role == to_role);
         let mut db = match pending {
             Some(pending) => pending.db,
             None => cell
@@ -189,8 +187,8 @@ impl DownmixWindow {
         let response = response.on_hover_text(format!(
             "{} to {}: {} (default {}).\nDrag, scroll (Shift: finer) or type; right-click to \
              reset.",
-            from.short_name(),
-            to.short_name(),
+            from_role.short_name(),
+            to_role.short_name(),
             text(cell.gain),
             text(cell.default),
         ));
@@ -200,15 +198,15 @@ impl DownmixWindow {
         }
         if response.changed() || scrolled.is_some() {
             self.pending = Some(Pending {
-                from,
-                to,
+                from_role,
+                to_role,
                 db: (db * 10.0).round() / 10.0,
                 dragging: response.dragged(),
                 since: now,
             });
         } else if let Some(pending) = &mut self.pending
-            && pending.from == from
-            && pending.to == to
+            && pending.from_role == from_role
+            && pending.to_role == to_role
             && pending.dragging
             && !response.dragged()
         {
@@ -222,17 +220,27 @@ impl DownmixWindow {
                 .clicked()
             {
                 self.pending = None;
-                model.reset_downmix_cell(from, to);
+                model
+                    .actions
+                    .push(Action::ResetDownmixCell { from_role, to_role });
                 ui.close_menu();
             }
             if ui.button("Not connected").clicked() {
                 self.pending = None;
-                model.set_downmix_cell(from, to, None, self.all_roles);
+                model.actions.push(Action::SetDownmixCell {
+                    from_role,
+                    to_role,
+                    db: None,
+                });
                 ui.close_menu();
             }
             if ui.button("0 dB").clicked() {
                 self.pending = None;
-                model.set_downmix_cell(from, to, Some(0.0), self.all_roles);
+                model.actions.push(Action::SetDownmixCell {
+                    from_role,
+                    to_role,
+                    db: Some(0.0),
+                });
                 ui.close_menu();
             }
         });
@@ -250,7 +258,11 @@ impl DownmixWindow {
         }
         self.pending = None;
         let db = (pending.db > OFF_DB).then_some(pending.db);
-        model.set_downmix_cell(pending.from, pending.to, db, self.all_roles);
+        model.actions.push(Action::SetDownmixCell {
+            from_role: pending.from_role,
+            to_role: pending.to_role,
+            db,
+        });
     }
 }
 

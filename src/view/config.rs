@@ -347,9 +347,7 @@ pub fn show_playback(ui: &mut egui::Ui, config: &mut model::Config) {
                     for lfe in [LfeDownmix::MinusThreeDb, LfeDownmix::LeftOut] {
                         ui.selectable_value(&mut playback.lfe, lfe, label(lfe));
                     }
-                })
-                .response
-                .on_hover_text("With both LFE and LFE2: LFE to L and LFE2 to R, each -3 dB.");
+                });
             ui.end_row();
 
             ui.label("View");

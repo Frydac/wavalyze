@@ -289,13 +289,11 @@ impl Model {
             .playback
             .output_differs(&self.user_config.playback.output)
         {
-            // The downmix settings changed while playing: play on with a new mixer.
+            // The downmix settings changed: the sources crossfade to the new wires.
             let downmix = self.user_config.playback.downmix();
-            if self.playback.downmix_differs(&downmix)
-                && let Some(position) = self.playhead()
-            {
+            if self.playback.downmix_differs(&downmix) {
                 tracing::info!("Downmix settings changed: playing on with {downmix:?}");
-                if let Err(e) = self.play_from(position) {
+                if let Err(e) = self.playback.set_downmix(downmix) {
                     tracing::warn!("Playback with the new downmix: {e:#}");
                 }
             }
@@ -634,19 +632,23 @@ impl Model {
         }
     }
 
-    /// Change one cell of the current layout's downmix: a gain in dB, `None` for not connected.
-    /// A value equal to the default (with the rows of [`Self::downmix_matrix`] for
-    /// `all_roles`, as LFE's default depends on LFE2) removes the change, so only real changes
-    /// are kept.
-    pub fn set_downmix_cell(&mut self, from: Id, to: Id, db: Option<f32>, all_roles: bool) {
-        let matrix = self.downmix_matrix(all_roles);
-        let outputs: Vec<Id> = matrix.outputs.iter().map(|&(_, role)| role).collect();
-        let default = matrix
-            .rows
+    /// Change how input role `from_role` plays on output role `to_role` in the current layout's
+    /// downmix: a gain in dB, `None` for not connected. A value equal to the default removes
+    /// the change, so only real changes are kept.
+    pub fn set_downmix_cell(&mut self, from_role: Id, to_role: Id, db: Option<f32>) {
+        use crate::playback::downmix::DownmixEngine;
+        let outputs = self.downmix_matrix(false).output_ids();
+        // A default depends only on its role and the output layout.
+        let default = self
+            .user_config
+            .playback
+            .downmix()
+            .defaults
+            .plan(&[from_role], &outputs)
+            .wires
             .iter()
-            .position(|&row| row == from)
-            .zip(outputs.iter().position(|&o| o == to))
-            .and_then(|(r, c)| matrix.cells[r][c].default);
+            .find(|w| w.to == to_role)
+            .map(|w| w.gain);
         let overrides = &mut self.user_config.playback.downmix_overrides;
         let same = match (db, default) {
             (None, None) => true,
@@ -656,19 +658,25 @@ impl Model {
             _ => false,
         };
         if same {
-            overrides.reset(&outputs, from, to);
+            overrides.reset(&outputs, from_role, to_role);
         } else {
-            overrides.set(&outputs, from, to, db.unwrap_or(f32::NEG_INFINITY));
+            overrides.set(
+                &outputs,
+                from_role,
+                to_role,
+                db.unwrap_or(f32::NEG_INFINITY),
+            );
         }
     }
 
-    /// Back to the default for one cell of the current layout.
-    pub fn reset_downmix_cell(&mut self, from: Id, to: Id) {
+    /// Back to the default for how input role `from_role` plays on output role `to_role` in
+    /// the current layout.
+    pub fn reset_downmix_cell(&mut self, from_role: Id, to_role: Id) {
         let outputs = self.downmix_matrix(false).output_ids();
         self.user_config
             .playback
             .downmix_overrides
-            .reset(&outputs, from, to);
+            .reset(&outputs, from_role, to_role);
     }
 
     /// Back to the defaults for the whole current layout.
@@ -994,13 +1002,13 @@ mod tests {
         assert_eq!(model.downmix_matrix(true).rows.len(), 31, "every role");
 
         // The default value keeps nothing; a change shows and routes.
-        model.set_downmix_cell(Id::Left, Id::Left, Some(0.0), false);
-        model.set_downmix_cell(Id::Left, Id::Right, None, false);
+        model.set_downmix_cell(Id::Left, Id::Left, Some(0.0));
+        model.set_downmix_cell(Id::Left, Id::Right, None);
         assert_eq!(
             model.user_config.playback.downmix_overrides,
             Default::default()
         );
-        model.set_downmix_cell(Id::Left, Id::Right, Some(-6.0), false);
+        model.set_downmix_cell(Id::Left, Id::Right, Some(-6.0));
         let cell = model.downmix_matrix(false).cells[0][1];
         assert!(cell.overridden);
         assert!((cell.gain.unwrap() - 0.501).abs() < 1e-3);
@@ -1008,7 +1016,7 @@ mod tests {
 
         model.reset_downmix_cell(Id::Left, Id::Right);
         assert!(!model.downmix_matrix(false).cells[0][1].overridden);
-        model.set_downmix_cell(Id::Mono, Id::Left, None, false);
+        model.set_downmix_cell(Id::Mono, Id::Left, None);
         model.reset_downmix_layout();
         assert_eq!(
             model.user_config.playback.downmix_overrides,
