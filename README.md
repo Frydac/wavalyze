@@ -62,8 +62,8 @@ I don't use this version, so some keymaps and mouse interactions might not work 
   (Settings → Tracks → Use file colors for waveforms; off by default). File colors last for the
   current session and survive reloads.
 
-- Playback (native builds) of all open tracks as a stereo downmix by channel role, files at other sample rates
-  resampled live
+- Playback (native and browser) of all open tracks, downmixed by channel role to stereo or any labelled
+  speaker layout (an editable downmix matrix), files at other sample rates resampled live
   * Space plays from the play cursor (click a waveform) or the selection; L loops, Shift+L sets the loop region
     to the selection, Esc clears it
   * Transport bar above the tracks: play/pause, loop, time, master gain and a clip light

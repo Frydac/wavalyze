@@ -1,7 +1,7 @@
 # Playback
 
-Wavalyze plays the open files through the system's audio output (native builds only; the web
-build has no playback yet). All open files play together, mixed down to the device's outputs:
+Wavalyze plays the open files through the system's audio output, natively and in the browser
+(see [In the browser](#in-the-browser)). All open files play together, mixed down to the device's outputs:
 stereo, or any speaker layout once the outputs are labelled (see [Downmix](#downmix)). Playback never
 changes what is drawn: the waveforms always show the original samples, also when a file is
 resampled for the output.
@@ -254,7 +254,7 @@ Settings > Playback, below the playback settings. The output is opened when you 
 - **Host, device.** The system default unless chosen. Refresh lists the devices again, for
   example after plugging one in.
 - **Sample rate.** "Follow the file", or a fixed rate the device supports.
-- **Channels.** Automatic (stereo when the device has it) or a fixed count. Choose the count of
+- **Channels.** 2 (stereo) by default, up to the number the device offers. Choose the count of
   your speaker setup, for example 6 for 5.1, to play more than stereo.
 - **Buffer.** Default about 21 ms, which avoids underruns with ALSA through PipeWire. The
   section shows the open stream and its dropouts; a larger buffer usually helps against crackles.
@@ -277,8 +277,29 @@ the usual order.
 The downmix plays on all labelled outputs; unlabelled outputs stay silent. When no outputs are
 labelled L and R, it plays stereo on outputs 1 and 2 and says so.
 
+On Linux, the `pipewire` and `default` devices offer up to 64 channels: PipeWire takes any
+count. By default it connects the stream to the default output and converts it to that output's
+layout itself, by speaker position, after wavalyze's downmix. To route each output elsewhere (a
+multichannel interface, several devices, a recorder or a meter), connect the ports by hand, for
+example with `qpwgraph` or `pw-link`, and label the outputs to match.
+
 ⏵ next to an output plays pink noise on that output only (-20 dBFS RMS, before the master gain).
 Use it to check which speaker an output feeds. ⏹ stops it.
 
 The playhead shows what the device plays now: it allows for the output's latency, as the device
 reports it, so at the start it waits until the sound starts.
+
+## In the browser
+
+The web build plays through an AudioWorklet: the audio runs on the browser's audio thread, so
+drawing and loading do not interrupt it. It needs the page to be cross-origin isolated, which
+the web build already needs for its worker threads.
+
+- The browser has one output: there is no host or device to choose. Channels go up to what the
+  browser reports for the output, usually 2.
+- The buffer is the browser's: 128 frames in Firefox.
+- Settings are not saved in the browser (see the [README](../README.md#browser-settings)), so
+  output labels and downmix changes last until the page reloads.
+- Browsers start audio only after you have interacted with the page. Tested in Firefox. Chrome
+  should work the same way; Safari may stay silent, as it is stricter about where audio may
+  start.
