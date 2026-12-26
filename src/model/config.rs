@@ -120,10 +120,13 @@ pub struct TimelineRulerConfig {
 
 impl Default for TimelineRulerConfig {
     fn default() -> Self {
+        // The browser cannot save settings, so hiding rulers would not last: start with the
+        // sample ruler only there.
+        let all = !cfg!(target_arch = "wasm32");
         Self {
             samples: true,
-            blocks: true,
-            time: true,
+            blocks: all,
+            time: all,
             order: TimelineRulerKind::ALL.to_vec(),
         }
     }
