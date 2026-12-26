@@ -101,7 +101,7 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
             ui.label("Your labels for this device");
             if ui
                 .button("Reset to default")
-                .on_hover_text("Back to the usual WAV order for this channel count")
+                .on_hover_text("Back to the usual order for this channel count and host")
                 .clicked()
             {
                 output.labels.reset(&device);

@@ -1,7 +1,8 @@
 # Playback
 
 Wavalyze plays the open files through the system's audio output (native builds only; the web
-build has no playback yet). All open files play together, mixed down to stereo. Playback never
+build has no playback yet). All open files play together, mixed down to the device's outputs:
+stereo, or any speaker layout once the outputs are labelled (see [Downmix](#downmix)). Playback never
 changes what is drawn: the waveforms always show the original samples, also when a file is
 resampled for the output.
 
@@ -169,18 +170,12 @@ of the Files tab for all tracks of the file. When the tracks differ, the group o
 double-click to type a value, right-click for 0 dB. Changes ramp over the fade length. The trim is not saved, and it does not change what is
 drawn.
 
-## Stereo downmix
+## Downmix
 
 Each track's channel role decides where it plays (see [channel orders](channel_orders.md) for
-how roles are found):
-
-| Role | To |
-|---|---|
-| L, R, Lc, Rc, Lw, Rw | Their side at 0 dB |
-| C, Cs, and centred heights and bottoms | L and R at -3 dB |
-| Surrounds, backs, heights and bottoms | Their side at -3 dB |
-| LFE | L and R at -3 dB (LFE2 too) |
-| Mono | L and R at 0 dB, or C (setting below) |
+how roles are found). The downmix plays on the device's outputs, by their
+[labels](#output-labels-and-test-signal): a role that an output has plays there at 0 dB, and any
+other role folds onto the outputs nearest to it.
 
 Tracks without a role: two such tracks of one file play as L and R; any other track without a
 role plays as Mono.
@@ -188,11 +183,68 @@ role plays as Mono.
 The hover on a track's header shows its Downmix: the role it plays as, and its gain on each
 output. While no output is open, it shows the outputs the next play opens.
 
+There is no limiter. Use the master gain when CLIP lights.
+
+### Default rules
+
+A role the outputs lack folds step by step, layer by layer: first the bottom layer, then the top,
+the heights, the backs and surrounds, and last the front. Each step moves a role to roles closer
+to the outputs, and stops at a role the outputs have. Gains multiply along the steps; when
+several paths end on one output, their gains add up.
+
+- **Bottom:** folds up to the middle layer at 0 dB (BL to L, BLs to Ls, BC to C), or to the
+  bottom fronts when the outputs have those.
+- **Top:** TL and TR go to T, else to the heights or the middle layer, split at -3 dB. T splits at
+  -3 or -6 dB over the nearest four (or two) outputs.
+- **Heights:** fold down to the middle layer at 0 dB (HL to L, HLs to Ls, HC to C); with front
+  heights but no surrounds, backs or Cs, the rear heights go to the front heights instead. HLb
+  goes to HLs when the outputs have those. HC splits over HL and HR at -3 dB when the outputs
+  have them.
+- **Backs and surrounds:** Lb goes to Ls at 0 dB, Ls to L at -3 dB. Cs splits over the backs (or
+  surrounds) at -3 dB, else over L and R at -6 dB.
+- **Front:** Lw goes to L at 0 dB. LC splits over L and C at -3 dB each, or goes to L at 0 dB
+  without C. C splits over L and R at -3 dB.
+- **LFE:** plays on an LFE output (LFE2 there too). Without one, see the LFE setting below.
+- **Mono:** plays on an M output. Without one, see the Mono setting below.
+
+The same applies to the right side. Some results:
+
+| Role | Stereo | 5.1 | 7.1.4 |
+|---|---|---|---|
+| C | L, R -3 dB | C | C |
+| LFE, LFE2 | L, R -3 dB | LFE | LFE |
+| Ls | L -3 dB | Ls | Ls |
+| Lb | L -3 dB | Ls | Lb |
+| Cs | L, R -6 dB | Ls, Rs -3 dB | Lb, Rb -3 dB |
+| LC | L | L, C -3 dB | L, C -3 dB |
+| HL | L | L | HL |
+| HLs | L -3 dB | Ls | HLs |
+| HC | L, R -3 dB | C | HL, HR -3 dB |
+| T | L, R -3 dB | L, R, Ls, Rs -6 dB | HL, HR, HLs, HRs -6 dB |
+| BLs | L -3 dB | Ls | Ls |
+
 Settings > Playback:
 - **Mono plays on.** "L and R" (default) or "C when the output has one".
-- **LFE in the downmix.** -3 dB (default) or "Left out".
+- **LFE in the downmix.** "-3 dB to L and R" (default) or "Left out", when the outputs have no
+  LFE.
 
-There is no limiter. Use the master gain when CLIP lights.
+### Downmix matrix
+
+The Downmix window (View > Downmix matrix…, or the button in Settings > Playback and in its
+Outputs section) shows the downmix for the current output layout: input roles in the rows,
+output roles in the columns, gains in dB. It shows the roles of the open tracks and M; "Show all
+roles" shows every role.
+
+- Dimmed cells are the defaults; bright cells are your changes. · means not connected.
+- Drag or scroll a cell (Shift: finer), or click it to type a gain in dB. Down to -60 dB, or
+  typing "off", disconnects it. A change applies when the drag ends, or shortly after scrolling
+  or typing.
+- Right-click a cell to reset it, disconnect it or set it to 0 dB. "Reset all…" resets the whole
+  layout. A cell set back to its default value counts as reset.
+
+Changes are saved per output layout (the output roles, for example `L R C LFE Ls Rs`), so they
+come back whenever the outputs have that layout, on any device. Only the changes are saved; the
+defaults follow the rules above. While playing, a change crossfades over the fade length.
 
 ## Audio output settings
 
@@ -202,7 +254,8 @@ Settings > Playback, below the playback settings. The output is opened when you 
 - **Host, device.** The system default unless chosen. Refresh lists the devices again, for
   example after plugging one in.
 - **Sample rate.** "Follow the file", or a fixed rate the device supports.
-- **Channels.** Automatic (stereo when the device has it) or a fixed count.
+- **Channels.** Automatic (stereo when the device has it) or a fixed count. Choose the count of
+  your speaker setup, for example 6 for 5.1, to play more than stereo.
 - **Buffer.** Default about 21 ms, which avoids underruns with ALSA through PipeWire. The
   section shows the open stream and its dropouts; a larger buffer usually helps against crackles.
 
@@ -211,12 +264,18 @@ Changes are saved. When playing, playback goes on from the same position on the 
 ### Output labels and test signal
 
 Outputs lists the device's output channels with a speaker role each, saved per device. Without
-your own labels, outputs follow the usual WAV order: stereo L R, 6 channels 5.1, 8 channels 7.1,
-and other counts L and R on the first two. A role can be on one output only; choosing it for
-another output takes it away from the first. "Reset to default" returns to the WAV order.
+your own labels, outputs follow the host's usual order: stereo L R, 6 channels 5.1, 8 channels
+7.1, and other counts L and R on the first two, the rest unlabelled. A role can be on one output
+only; choosing it for another output takes it away from the first. "Reset to default" returns to
+the usual order.
 
-The stereo downmix plays on the outputs labelled L and R (and C for the mono option). When no
-outputs are labelled L and R, it plays on outputs 1 and 2 and says so.
+| Channels | Most hosts (WAV order) | ALSA and JACK |
+|---|---|---|
+| 6 | L R C LFE Ls Rs | L R Ls Rs C LFE |
+| 8 | L R C LFE Lb Rb Ls Rs | L R Lb Rb C LFE Ls Rs |
+
+The downmix plays on all labelled outputs; unlabelled outputs stay silent. When no outputs are
+labelled L and R, it plays stereo on outputs 1 and 2 and says so.
 
 ⏵ next to an output plays pink noise on that output only (-20 dBFS RMS, before the master gain).
 Use it to check which speaker an output feeds. ⏹ stops it.
