@@ -132,6 +132,9 @@ impl View {
         }
         self.model.playback.collect_garbage();
         crate::log::set_level(self.model.user_config.log_level);
+        if let Some(wait) = self.model.save_config_if_due() {
+            ctx.request_repaint_after(wait);
+        }
         self.model.sync_output();
         if self.model.follow_playhead() {
             ctx.request_repaint();
@@ -182,6 +185,10 @@ impl View {
 
         // Process all actions created by the UI (and background jobs).
         // We don't stop the program when something fails, like opening a wav file.
+        // They change the model after drawing: draw once more to show the result.
+        if !self.model.actions.is_empty() {
+            ctx.request_repaint();
+        }
         if let Err(e) = self.model.process_actions() {
             tracing::error!("Error processing actions");
             tracing::error!("{:#?}", e);
@@ -197,25 +204,25 @@ impl View {
             .resizable(false)
             .min_height(0.0)
             .show(ctx, |ui| {
+                let mut config = self.model.user_config.clone();
                 ui.horizontal(|ui| {
                     selection_info::ui_selection_info_toolbar(
                         ui,
-                        &mut self.model.user_config,
+                        &mut config,
                         self.model.tracks.selection_info,
                         self.model.block_size,
                         &mut self.model.actions,
                         |sample_ix| self.model.tracks.sample_ix_to_screen_x(sample_ix),
                     );
                     ui.group(|ui| {
-                        let mut blocks_enabled = self.model.user_config.blocks.enabled;
+                        let mut blocks_enabled = config.blocks.enabled;
                         if ui.checkbox(&mut blocks_enabled, "Block size").changed() {
-                            self.model.user_config.set_blocks_enabled(blocks_enabled);
-                            self.model.user_config.save_to_storage();
+                            config.set_blocks_enabled(blocks_enabled);
                         }
                         let mut block_size = self.model.block_size;
                         if ui
                             .add_enabled(
-                                self.model.user_config.blocks.enabled,
+                                config.blocks.enabled,
                                 egui::DragValue::new(&mut block_size)
                                     .speed(1.0)
                                     .range(1..=u64::MAX)
@@ -225,18 +232,12 @@ impl View {
                         {
                             self.model.actions.push(Action::SetBlockSize(block_size));
                         }
-                        if self.model.user_config.blocks.enabled
-                            && ui
-                                .checkbox(
-                                    &mut self.model.user_config.blocks.show_grid,
-                                    "Block grid",
-                                )
-                                .changed()
-                        {
-                            self.model.user_config.save_to_storage();
+                        if config.blocks.enabled {
+                            ui.checkbox(&mut config.blocks.show_grid, "Block grid");
                         }
                     });
                 });
+                push_config_change(&mut self.model, &config);
             });
     }
 
@@ -262,19 +263,19 @@ impl View {
                 });
                 ui.separator();
                 if self.right_panel_tab == RightPanelTab::Settings {
-                    config::show_tab_bar(ui, &mut self.model.user_config, &mut self.settings_tab);
+                    let mut config = self.model.user_config.clone();
+                    config::show_tab_bar(ui, &mut config, &mut self.settings_tab);
+                    push_config_change(&mut self.model, &config);
                 }
                 // Both directions: long content (e.g. device names) scrolls instead of widening
                 // the panel.
                 egui::ScrollArea::both().show(ui, |ui| match self.right_panel_tab {
                     RightPanelTab::Settings => {
-                        let before = self.model.user_config.clone();
+                        let mut config = self.model.user_config.clone();
                         match self.settings_tab {
-                            config::SettingsTab::General => {
-                                config::show_general(ui, &mut self.model.user_config)
-                            }
+                            config::SettingsTab::General => config::show_general(ui, &mut config),
                             config::SettingsTab::Playback => {
-                                config::show_playback(ui, &mut self.model.user_config);
+                                config::show_playback(ui, &mut config);
                                 if ui
                                     .button("Downmix matrix…")
                                     .on_hover_text(
@@ -286,18 +287,20 @@ impl View {
                                     self.downmix_window.open = true;
                                 }
                                 #[cfg(not(target_arch = "wasm32"))]
-                                if audio_settings::ui(ui, &mut self.model, &mut self.audio_devices)
-                                {
+                                if audio_settings::ui(
+                                    ui,
+                                    &mut self.model,
+                                    &mut config,
+                                    &mut self.audio_devices,
+                                ) {
                                     self.downmix_window.open = true;
                                 }
                             }
                             config::SettingsTab::Shortcuts => {
-                                config::show_shortcuts(ui, &mut self.model.user_config)
+                                config::show_shortcuts(ui, &mut config)
                             }
                         }
-                        if self.model.user_config != before {
-                            self.model.user_config.save_to_storage();
-                        }
+                        push_config_change(&mut self.model, &config);
                     }
                     RightPanelTab::Info => {
                         self.fps.ui(ui);
@@ -488,14 +491,12 @@ impl View {
                 ui.add_space(16.0);
 
                 ui.menu_button("View", |ui| {
+                    let mut config = self.model.user_config.clone();
                     if ui
-                        .checkbox(
-                            &mut self.model.user_config.view.show_right_panel,
-                            "Right panel",
-                        )
+                        .checkbox(&mut config.view.show_right_panel, "Right panel")
                         .clicked()
                     {
-                        self.model.user_config.save_to_storage();
+                        push_config_change(&mut self.model, &config);
                         ui.close_menu();
                     }
                     if ui.button("Downmix matrix…").clicked() {
@@ -563,8 +564,9 @@ impl View {
                         })
                         .clicked()
                     {
-                        self.model.user_config.view.show_right_panel = !show;
-                        self.model.user_config.save_to_storage();
+                        let mut config = self.model.user_config.clone();
+                        config.view.show_right_panel = !show;
+                        push_config_change(&mut self.model, &config);
                     }
                 });
             });
@@ -584,11 +586,9 @@ impl View {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Log level");
-                    let before = self.model.user_config.log_level;
-                    config::log_level_combo(ui, &mut self.model.user_config.log_level);
-                    if self.model.user_config.log_level != before {
-                        self.model.user_config.save_to_storage();
-                    }
+                    let mut config = self.model.user_config.clone();
+                    config::log_level_combo(ui, &mut config.log_level);
+                    push_config_change(&mut self.model, &config);
                     ui.label("ℹ").on_hover_text(config::LOG_LEVEL_HELP);
                 });
                 ui.separator();
@@ -787,6 +787,10 @@ impl View {
         &self.model
     }
 
+    pub fn model_mut(&mut self) -> &mut model::Model {
+        &mut self.model
+    }
+
     fn drain_picker_results(&mut self, ctx: &egui::Context) {
         let mut had_results = false;
         loop {
@@ -838,3 +842,16 @@ impl View {
 #[cfg(test)]
 #[path = "file_drop_tests.rs"]
 mod file_drop_tests;
+
+/// Send what differs between `edited`, a copy of the model's config that a view changed, and
+/// the model's config, as [`Action::ChangeConfig`]. Nothing when they are equal.
+pub(crate) fn push_config_change(model: &mut model::Model, edited: &model::Config) {
+    if *edited == model.user_config {
+        return;
+    }
+    match model::config_patch::ConfigPatch::diff(&model.user_config, edited) {
+        Ok(patch) if !patch.is_empty() => model.actions.push(Action::ChangeConfig(patch)),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("Settings change not sent: {e:#}"),
+    }
+}

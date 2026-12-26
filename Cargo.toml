@@ -60,6 +60,8 @@ web-time = "1.1.0"
 rfd = "0.17.2"
 egui_tracing = { git = "https://github.com/grievouz/egui_tracing", tag = "egui_tracing-v0.3.0", features = ["wasmbind"] }
 rtrb = "0.4.1"
+# Config patches (settings changes as actions) and the config file.
+toml = "0.8.19"
 rubato = "5.1.1"
 
 
@@ -67,7 +69,6 @@ rubato = "5.1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 notify = "8.2"
 confy = "0.5.1"
-toml = "0.8.19"
 env_logger = "0.11"
 cpal = "0.18.2"
 
@@ -95,7 +96,6 @@ opt-level = 2
 
 [dev-dependencies]
 hound = "3.5.1"
-toml = "0.8.19"
 tracing-test = "0.2.5"
 
 [[bin]]

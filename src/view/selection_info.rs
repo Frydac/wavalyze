@@ -110,25 +110,21 @@ pub fn ui_selection_info_toolbar(
                     && ui
                         .checkbox(&mut config.blocks.snap_selection, "Snap to blocks")
                         .changed()
+                    && config.blocks.snap_selection
+                    && let SelectionInfoE::IsSelected(mut selection) = selection_info
                 {
-                    config.save_to_storage();
-                    if config.blocks.snap_selection
-                        && let SelectionInfoE::IsSelected(mut selection) = selection_info
-                    {
-                        selection.ix_rng = model::selection_info::snapped_selection_range(
-                            selection.ix_rng.start as f64,
-                            selection.ix_rng.end as f64,
-                            block_size,
-                            false,
-                        );
-                        selection.screen_x_start =
-                            sample_ix_to_screen_x(selection.ix_rng.start as f64 - 0.1)
-                                .unwrap_or(0.0);
-                        selection.screen_x_end =
-                            sample_ix_to_screen_x(selection.ix_rng.end as f64 - 0.1)
-                                .unwrap_or(selection.screen_x_start);
-                        actions.push(Action::SetSelection(SelectionInfoE::IsSelected(selection)));
-                    }
+                    selection.ix_rng = model::selection_info::snapped_selection_range(
+                        selection.ix_rng.start as f64,
+                        selection.ix_rng.end as f64,
+                        block_size,
+                        false,
+                    );
+                    selection.screen_x_start =
+                        sample_ix_to_screen_x(selection.ix_rng.start as f64 - 0.1).unwrap_or(0.0);
+                    selection.screen_x_end =
+                        sample_ix_to_screen_x(selection.ix_rng.end as f64 - 0.1)
+                            .unwrap_or(selection.screen_x_start);
+                    actions.push(Action::SetSelection(SelectionInfoE::IsSelected(selection)));
                 }
                 ui.menu_button("⚙", |ui| {
                     ui.label("Start edit");

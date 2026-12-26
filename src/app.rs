@@ -39,7 +39,8 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
-        self.view.model().user_config.save_to_storage();
+        // Also a change whose delayed save is not due yet.
+        self.view.model_mut().save_config();
         // self.save_user_config();
         // self.model.save_to_storage(storage);
     }

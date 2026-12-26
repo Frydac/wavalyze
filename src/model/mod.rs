@@ -9,6 +9,7 @@
 
 pub mod action;
 pub mod config;
+pub mod config_patch;
 pub mod demo;
 pub mod diff_pairing;
 pub mod groups;
@@ -96,6 +97,9 @@ pub struct Model {
     /// Load jobs to play once done, see [`Self::autoplay_when_loaded`].
     autoplay_jobs: Option<Vec<jobs::JobId>>,
     last_open_batch: u64,
+    /// The config as last saved, and when the next save is due, see
+    /// [`Self::save_config_if_due`].
+    config_saving: config_patch::ConfigSaving,
 }
 
 impl Default for Model {
@@ -122,6 +126,7 @@ impl Default for Model {
             open_batch_jobs: Default::default(),
             autoplay_jobs: None,
             last_open_batch: 0,
+            config_saving: config_patch::ConfigSaving::new(Config::default()),
         }
     }
 }
@@ -136,6 +141,7 @@ impl Model {
         res.tracks.width_info = user_config.tracks_width_info;
         res.tracks.equal_height_layout = user_config.track.equal_height_layout_by_default;
         res.block_size = user_config.blocks.default_size.max(1);
+        res.config_saving = config_patch::ConfigSaving::new(user_config.clone());
         res.user_config = user_config;
         res
     }

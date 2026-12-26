@@ -7,6 +7,7 @@ use crate::{
     audio::{BufferId, Id},
     model::{
         Model, PixelCoord,
+        config_patch::ConfigPatch,
         hover_info::HoverInfoE,
         jobs,
         selection_info::SelectionInfoE,
@@ -299,6 +300,11 @@ pub enum Action {
     /// Back to the defaults for the whole current output layout. Saved.
     ResetDownmixLayout,
 
+    // Settings
+    /// Change settings: the views edit a copy of the config and send what changed. Saved
+    /// shortly after the last change, see [`Model::save_config_if_due`].
+    ChangeConfig(ConfigPatch),
+
     // Selection and hover
     /// Update the shared sample-range selection.
     SetSelection(SelectionInfoE),
@@ -569,11 +575,12 @@ impl Action {
                 model.reset_downmix_cell(from_role, to_role);
             }),
             Action::ResetDownmixLayout => change_downmix(model, Model::reset_downmix_layout),
+            Action::ChangeConfig(patch) => model.change_config(&patch),
             Action::ToggleSelected(flag) => model.toggle_selected(flag),
             Action::ToggleAllMono => {
                 let playback = &mut model.user_config.playback;
                 playback.all_mono = !playback.all_mono;
-                model.user_config.save_to_storage();
+                model.config_changed();
             }
             Action::ClearSolos => {
                 for track in model.tracks.tracks.values_mut() {
@@ -900,6 +907,8 @@ impl Action {
             Action::FinishReload(_) => {
                 tracing::debug!(action = "FinishReload", "Processing action")
             }
+            // Logs each changed setting itself, see `Model::change_config`.
+            Action::ChangeConfig(_) => {}
             // Continuous pointer and drag interactions would overwhelm debug logs.
             Action::PanX { .. }
             | Action::ZoomX { .. }
@@ -948,12 +957,12 @@ impl Action {
     }
 }
 
-/// Change the downmix overrides with `change`, and save the config when they changed.
+/// Change the downmix overrides with `change`, and save the config soon when they changed.
 fn change_downmix(model: &mut Model, change: impl FnOnce(&mut Model)) {
     let before = model.user_config.playback.downmix_overrides.clone();
     change(model);
     if model.user_config.playback.downmix_overrides != before {
-        model.user_config.save_to_storage();
+        model.config_changed();
     }
 }
 

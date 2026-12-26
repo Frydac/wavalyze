@@ -37,9 +37,9 @@ pub fn ui(ui: &mut egui::Ui, model: &mut model::Model, rect: egui::Rect) {
     egui::Popup::menu(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            if super::ruler::visibility_controls(ui, &mut model.user_config) {
-                model.user_config.save_to_storage();
-            }
+            let mut config = model.user_config.clone();
+            super::ruler::visibility_controls(ui, &mut config);
+            super::push_config_change(model, &config);
         });
 
     // Align the skew control with the right-most per-track ruler slot and its Y zoom controls.
@@ -57,9 +57,10 @@ pub fn ui(ui: &mut egui::Ui, model: &mut model::Model, rect: egui::Rect) {
     ));
     skew_ui.spacing_mut().slider_width = (skew_rect.height() - 8.0).max(0.0);
 
+    let mut config = model.user_config.clone();
     let response = skew_ui.add(
         egui::Slider::new(
-            &mut model.user_config.value_display_scale.skew_factor,
+            &mut config.value_display_scale.skew_factor,
             0.0..=model::ruler::ValueDisplayScale::MAX_SKEW_FACTOR,
         )
         .vertical()
@@ -68,6 +69,7 @@ pub fn ui(ui: &mut egui::Ui, model: &mut model::Model, rect: egui::Rect) {
     );
     response.on_hover_text(format!(
         "Value skew: {:.2}\nMagnifies quiet amplitudes without changing the audio.",
-        model.user_config.value_display_scale.skew_factor
+        config.value_display_scale.skew_factor
     ));
+    super::push_config_change(model, &config);
 }

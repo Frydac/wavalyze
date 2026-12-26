@@ -2,9 +2,9 @@
 //! stream. Changes are saved and the stream reopens (see `Model::sync_output`).
 
 use crate::{
-    model::Model,
+    model::{Config, Model},
     playback::{
-        OutputRate,
+        OutputConfig, OutputRate,
         output::{self, DeviceList},
     },
 };
@@ -38,9 +38,16 @@ impl DeviceCache {
 /// Width of the combo boxes; longer names are truncated (the full name is in the hover).
 const COMBO_WIDTH: f32 = 220.0;
 
-/// The audio output settings: device and stream, then the output labels. Returns whether the
+/// The audio output settings: device and stream, then the output labels. Changes go to
+/// `config`, a copy of the model's (see [`super::push_config_change`]). Returns whether the
 /// downmix editor is to open.
-pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>) -> bool {
+pub fn ui(
+    ui: &mut egui::Ui,
+    model: &mut Model,
+    config: &mut Config,
+    cache: &mut Option<DeviceCache>,
+) -> bool {
+    let output = &mut config.playback.output;
     super::config::section(ui, "Audio output", |ui| {
         // Startup time matters more than playback: nothing touches the audio system until the
         // user plays or asks for the devices here.
@@ -51,17 +58,15 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>)
                 .on_hover_text("Probe the audio system now, to choose a device")
                 .clicked()
             {
-                *cache = Some(DeviceCache::load(
-                    model.user_config.playback.output.host.as_deref(),
-                ));
+                *cache = Some(DeviceCache::load(output.host.as_deref()));
             }
         } else {
-            device_settings(ui, model, cache);
+            device_settings(ui, model, output, cache);
         }
     });
     let mut open_downmix = false;
     super::config::section(ui, "Outputs", |ui| {
-        output_labels(ui, model);
+        output_labels(ui, model, output);
         open_downmix = ui
             .button("Downmix matrix…")
             .on_hover_text("Gains from each input role to these outputs.")
@@ -81,14 +86,13 @@ const OUTPUTS_HELP: &str = "Which speaker each output of the device feeds.
 • ⏵ plays a test noise on one output, to hear which speaker it feeds
 • Your system may still remap outputs (e.g. one channel to both headphone sides)";
 
-fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
+fn output_labels(ui: &mut egui::Ui, model: &mut Model, output: &mut OutputConfig) {
     use strum::IntoEnumIterator;
 
     use crate::{audio::channel::Id, playback::output_labels::downmix_outputs};
 
     let test_output = model.playback.test_output();
     let mut new_test_output = test_output;
-    let output = &mut model.user_config.playback.output;
     let nr_outputs = model
         .playback
         .stream_nr_outputs()
@@ -107,8 +111,9 @@ fn output_labels(ui: &mut egui::Ui, model: &mut Model) {
                 output.labels.reset(&device);
             }
         } else {
-            ui.label("Default labels (WAV order)").on_hover_text(
-                "Stereo: L R; 6 channels: 5.1; 8 channels: 7.1. Change any to set your own.",
+            ui.label("Default labels").on_hover_text(
+                "Stereo: L R; 6 channels: 5.1; 8 channels: 7.1, in the host's usual order. \
+                 Change any to set your own.",
             );
         }
     });
@@ -166,8 +171,12 @@ fn combo(id: &str, selected: String) -> egui::ComboBox {
         .wrap_mode(egui::TextWrapMode::Truncate)
 }
 
-fn device_settings(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>) {
-    let output = &mut model.user_config.playback.output;
+fn device_settings(
+    ui: &mut egui::Ui,
+    model: &mut Model,
+    output: &mut OutputConfig,
+    cache: &mut Option<DeviceCache>,
+) {
     if cache
         .as_ref()
         .is_none_or(|c| c.host.as_deref() != output.host.as_deref())

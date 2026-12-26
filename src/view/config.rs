@@ -33,7 +33,6 @@ pub fn show_tab_bar(ui: &mut egui::Ui, config: &mut model::Config, tab: &mut Set
                 ui.label("Reset every setting (all tabs) to its default?");
                 if ui.button("Reset all settings").clicked() {
                     config.reset_to_default();
-                    config.save_to_storage();
                     ui.close_menu();
                 }
             });
