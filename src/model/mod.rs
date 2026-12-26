@@ -87,7 +87,7 @@ pub struct Model {
     /// A track dropped onto another, awaiting confirmation; the view shows a
     /// context menu while `Some` so reorder drags don't trigger accidental diffs.
     pub pending_track_diff: Option<pending_track_diff::PendingTrackDiff>,
-    /// Audio output (native only for now).
+    /// Audio output.
     pub playback: crate::playback::Playback,
     /// Start marker, loop region and loop flag (the one copy).
     pub transport: crate::playback::Transport,

@@ -1,4 +1,5 @@
-//! Native audio output through `cpal`.
+//! Audio output through `cpal`: the system's audio hosts natively, an AudioWorklet in the
+//! browser (see [`default_host`]).
 
 use anyhow::{Context, Result};
 use cpal::{
@@ -22,6 +23,7 @@ impl StreamHealth {
     const DEVICE_GONE: u8 = 1;
     const DEVICE_CHANGED: u8 = 2;
     const INVALIDATED: u8 = 3;
+    const FAILED: u8 = 4;
 
     /// Why the stream stopped: the device went away, the system moved it to another device
     /// (the default changed), or it must be rebuilt (which could land on another device).
@@ -30,7 +32,8 @@ impl StreamHealth {
             0 => None,
             Self::DEVICE_GONE => Some("Output device gone"),
             Self::DEVICE_CHANGED => Some("Output device changed"),
-            _ => Some("Output stream invalidated"),
+            Self::INVALIDATED => Some("Output stream invalidated"),
+            _ => Some("Output stream failed to start (see the log)"),
         }
     }
 
@@ -51,6 +54,11 @@ impl StreamHealth {
             }
             cpal::ErrorKind::DeviceChanged => stop(Self::DEVICE_CHANGED),
             cpal::ErrorKind::StreamInvalidated => stop(Self::INVALIDATED),
+            // In the browser a stream starts after it is built: a worklet that fails to load
+            // reports here.
+            cpal::ErrorKind::UnsupportedOperation | cpal::ErrorKind::UnsupportedConfig => {
+                stop(Self::FAILED);
+            }
             _ => tracing::warn!("Audio output stream error: {err}"),
         }
     }
@@ -131,14 +139,29 @@ pub struct DeviceList {
     pub default_id: Option<String>,
 }
 
+/// The host used when none is chosen: the system's default. In the browser the AudioWorklet
+/// host, which runs the audio callback on the browser's audio thread (cpal's default there,
+/// Web Audio, runs it on the main thread, where drawing and loading make it drop out); Web Audio
+/// only when no AudioWorklet is available.
+fn default_host() -> cpal::Host {
+    #[cfg(target_arch = "wasm32")]
+    {
+        super::worklet_shim::install_worklet_shim();
+        if let Ok(host) = cpal::host_from_id(cpal::HostId::AudioWorklet) {
+            return host;
+        }
+    }
+    cpal::default_host()
+}
+
 /// Name of the system's default audio host.
 pub fn default_host_name() -> &'static str {
-    cpal::default_host().id().name()
+    default_host().id().name()
 }
 
 /// Names of the audio hosts available on this system; the default host first.
 pub fn host_names() -> Vec<&'static str> {
-    let default = cpal::default_host().id();
+    let default = default_host().id();
     let mut names = vec![default.name()];
     names.extend(
         cpal::available_hosts()
@@ -151,7 +174,7 @@ pub fn host_names() -> Vec<&'static str> {
 
 fn find_host(name: Option<&str>) -> Result<cpal::Host> {
     let Some(name) = name else {
-        return Ok(cpal::default_host());
+        return Ok(default_host());
     };
     let id = cpal::available_hosts()
         .into_iter()
@@ -203,6 +226,9 @@ pub fn list_devices(host: Option<&str>) -> Result<DeviceList> {
             .map(|d| d.name().to_owned())
             .unwrap_or_else(|_| id.to_string());
         let max_channels = ranges.iter().map(|r| r.channels()).max().unwrap_or(0);
+        // The browser's hosts claim any count up to 32; the output knows the real one.
+        #[cfg(target_arch = "wasm32")]
+        let max_channels = browser_max_channels().map_or(max_channels, |n| n.min(max_channels));
         let rates = COMMON_RATES
             .into_iter()
             .filter(|rate| {
@@ -227,6 +253,16 @@ pub fn list_devices(host: Option<&str>) -> Result<DeviceList> {
         devices,
         default_id,
     })
+}
+
+/// The channel count of the browser's audio output (`destination.maxChannelCount`), through a
+/// short-lived AudioContext. `None` when it cannot be read.
+#[cfg(target_arch = "wasm32")]
+fn browser_max_channels() -> Option<u16> {
+    let context = web_sys::AudioContext::new().ok()?;
+    let max = context.destination().max_channel_count();
+    let _ = context.close();
+    u16::try_from(max).ok().filter(|&n| n > 0)
 }
 
 /// An open output stream, driven by a [`Render`] (the engine's [`Callback`] or the test signal).

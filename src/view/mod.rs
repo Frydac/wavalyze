@@ -4,7 +4,6 @@
 //! and dispatches queued model actions after drawing. Individual panels live in submodules;
 //! platform-specific input handling stays here so the native and browser views share a model.
 
-#[cfg(not(target_arch = "wasm32"))]
 mod audio_settings;
 pub mod channel_interpretation;
 pub mod config;
@@ -26,7 +25,6 @@ pub mod selection_info;
 pub mod track;
 pub mod track_sidebar_header;
 pub mod tracks_panel;
-#[cfg(not(target_arch = "wasm32"))]
 mod transport;
 pub mod util;
 pub mod value_ruler2;
@@ -79,7 +77,6 @@ pub struct View {
     left_panel_tab: LeftPanelTab,
     right_panel_tab: RightPanelTab,
     settings_tab: config::SettingsTab,
-    #[cfg(not(target_arch = "wasm32"))]
     audio_devices: Option<audio_settings::DeviceCache>,
     downmix_window: downmix::DownmixWindow,
 }
@@ -99,7 +96,6 @@ impl View {
             left_panel_tab: LeftPanelTab::default(),
             right_panel_tab: RightPanelTab::default(),
             settings_tab: config::SettingsTab::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             audio_devices: None,
             downmix_window: downmix::DownmixWindow::default(),
         }
@@ -286,7 +282,6 @@ impl View {
                                 {
                                     self.downmix_window.open = true;
                                 }
-                                #[cfg(not(target_arch = "wasm32"))]
                                 if audio_settings::ui(
                                     ui,
                                     &mut self.model,
@@ -692,11 +687,9 @@ impl View {
     fn ui_central_panel(&mut self, ctx: &egui::Context) -> Result<()> {
         egui::CentralPanel::default().show(ctx, |ui| {
             let top_width = ui.available_width().max(0.0);
-            #[cfg(not(target_arch = "wasm32"))]
             ui.allocate_ui([top_width, TOP_TOOL_BAR_HEIGHT].into(), |ui| {
                 ui.horizontal(|ui| transport::ui(ui, &mut self.model));
             });
-            #[cfg(not(target_arch = "wasm32"))]
             ui.separator();
             ui.allocate_ui([top_width, TOP_TOOL_BAR_HEIGHT].into(), |ui| {
                 self.ui_top_panel_tool_bar(ui, ctx);

@@ -11,6 +11,8 @@ use crate::{
 
 /// Largest channel count offered; devices like the ALSA null device claim far more.
 const MAX_CHANNELS_OFFERED: u16 = 64;
+/// The default channel count.
+const STEREO: u16 = 2;
 
 /// Devices listed for one host. Listing is slow on some systems, so it is kept until the host
 /// changes or the user refreshes.
@@ -22,7 +24,8 @@ pub struct DeviceCache {
 
 impl DeviceCache {
     fn load(host: Option<&str>) -> Self {
-        let started = std::time::Instant::now();
+        // `std::time::Instant` panics in the browser.
+        let started = web_time::Instant::now();
         let list = output::list_devices(host).map_err(|e| format!("{e:#}"));
         tracing::debug!(
             "Listed audio output devices in {:.0} ms",
@@ -226,6 +229,8 @@ fn device_settings(
     let max_channels = device.map_or(8, |d| d.max_channels.min(MAX_CHANNELS_OFFERED));
     let buffer_range = device.and_then(|d| d.buffer_range);
     let hosts = output::host_names();
+    // The browser has one output: no host or device to choose.
+    let choose_device = !cfg!(target_arch = "wasm32");
     let mut refresh = false;
     let mut host_changed = false;
 
@@ -233,50 +238,52 @@ fn device_settings(
         .num_columns(2)
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
-            ui.label("Host");
-            let default_host = format!("Default ({})", hosts.first().copied().unwrap_or("?"));
-            combo(
-                "audio_host",
-                output.host.clone().unwrap_or_else(|| default_host.clone()),
-            )
-            .show_ui(ui, |ui| {
-                host_changed |= ui
-                    .selectable_value(&mut output.host, None, default_host)
-                    .changed();
-                for host in &hosts {
+            if choose_device {
+                ui.label("Host");
+                let default_host = format!("Default ({})", hosts.first().copied().unwrap_or("?"));
+                combo(
+                    "audio_host",
+                    output.host.clone().unwrap_or_else(|| default_host.clone()),
+                )
+                .show_ui(ui, |ui| {
                     host_changed |= ui
-                        .selectable_value(&mut output.host, Some((*host).to_owned()), *host)
+                        .selectable_value(&mut output.host, None, default_host)
                         .changed();
-                }
-            });
-            ui.end_row();
+                    for host in &hosts {
+                        host_changed |= ui
+                            .selectable_value(&mut output.host, Some((*host).to_owned()), *host)
+                            .changed();
+                    }
+                });
+                ui.end_row();
 
-            ui.label("Device");
-            ui.horizontal(|ui| {
-                let selected = match &output.device {
-                    None => default_label.clone(),
-                    Some(id) => name_of(id).unwrap_or_else(|| format!("{id} (not found)")),
-                };
-                combo("audio_device", selected.clone())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut output.device, None, default_label);
-                        for device in &list.devices {
-                            ui.selectable_value(
-                                &mut output.device,
-                                Some(device.id.clone()),
-                                label_of(device),
-                            )
-                            .on_hover_text(&device.id);
-                        }
-                    })
-                    .response
-                    .on_hover_text(selected);
-                refresh = ui
-                    .button("⟳")
-                    .on_hover_text("List the devices again (e.g. after plugging one in)")
-                    .clicked();
-            });
-            ui.end_row();
+                ui.label("Device");
+                ui.horizontal(|ui| {
+                    let selected = match &output.device {
+                        None => default_label.clone(),
+                        Some(id) => name_of(id).unwrap_or_else(|| format!("{id} (not found)")),
+                    };
+                    combo("audio_device", selected.clone())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut output.device, None, default_label);
+                            for device in &list.devices {
+                                ui.selectable_value(
+                                    &mut output.device,
+                                    Some(device.id.clone()),
+                                    label_of(device),
+                                )
+                                .on_hover_text(&device.id);
+                            }
+                        })
+                        .response
+                        .on_hover_text(selected);
+                    refresh = ui
+                        .button("⟳")
+                        .on_hover_text("List the devices again (e.g. after plugging one in)")
+                        .clicked();
+                });
+                ui.end_row();
+            }
 
             ui.label("Sample rate").on_hover_text(
                 "Follow the file: the device opens at the clicked track's rate when it can. \
@@ -295,20 +302,19 @@ fn device_settings(
             });
             ui.end_row();
 
-            ui.label("Channels").on_hover_text(
-                "Output channels to open. Playback is downmixed onto the labelled outputs (see \
-                 Outputs); unlabelled outputs are silent.",
-            );
-            let channels_label = |channels: Option<u16>| match channels {
-                None => "Automatic (stereo)".to_owned(),
-                Some(n) => n.to_string(),
-            };
-            combo("audio_channels", channels_label(output.channels)).show_ui(ui, |ui| {
-                ui.selectable_value(&mut output.channels, None, channels_label(None));
-                for n in 1..=max_channels {
-                    ui.selectable_value(&mut output.channels, Some(n), channels_label(Some(n)));
+            ui.label("Channels").on_hover_text(format!(
+                "Output channels to open, up to the {max_channels} the device offers; default \
+                 2. Playback is downmixed onto the labelled outputs (see Outputs); unlabelled \
+                 outputs are silent."
+            ));
+            // Stereo is stored as no choice, so the default can stay stereo.
+            let mut channels = output.channels.unwrap_or(STEREO);
+            combo("audio_channels", channels.to_string()).show_ui(ui, |ui| {
+                for n in 1..=max_channels.max(STEREO) {
+                    ui.selectable_value(&mut channels, n, n.to_string());
                 }
             });
+            output.channels = (channels != STEREO).then_some(channels);
             ui.end_row();
 
             // Buffer times at the rate the device runs at: the fixed rate, else the open
@@ -325,7 +331,11 @@ fn device_settings(
             let ms = |frames: u32| f64::from(frames) * 1000.0 / f64::from(rate);
             let buffer_label = |frames: Option<u32>| match frames {
                 None => {
-                    let default = output::buffer_frames(rate);
+                    // As the stream opens it: within the device's range (in Firefox's
+                    // AudioWorklet that is 128 frames only).
+                    let default = buffer_range.map_or(output::buffer_frames(rate), |(min, max)| {
+                        output::buffer_frames(rate).clamp(min, max)
+                    });
                     format!("Default ({default}, {:.1} ms)", ms(default))
                 }
                 Some(frames) => format!("{frames} ({:.1} ms)", ms(frames)),

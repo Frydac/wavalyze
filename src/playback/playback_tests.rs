@@ -209,7 +209,6 @@ fn track_offset_is_kept() {
 }
 
 /// Needs a real output device; run with `cargo test plays_on_the_device -- --ignored`.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "needs an audio output device"]
 fn plays_on_the_device_and_moves_the_playhead() {
@@ -243,7 +242,6 @@ fn plays_on_the_device_and_moves_the_playhead() {
 }
 
 /// Needs a real output device; run with `cargo test test_signal_on_the_device -- --ignored`.
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "needs an audio output device"]
 fn test_signal_on_the_device_moves_between_outputs_and_stops_for_playback() {

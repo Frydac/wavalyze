@@ -1,21 +1,22 @@
 //! Audio playback.
 //!
-//! Native only for now, through `cpal`. Layers, from the model down:
+//! Through `cpal`, natively and in the browser (an AudioWorklet). Layers, from the model down:
 //! - [`Playback`] (here): what the model calls; turns a [`PlayRequest`] into a mixer and controls
 //!   the output stream.
 //! - [`downmix`]: which input goes to which output (role-level plans, bound to index wires).
 //! - [`mixer`]: applies the wires to track buffers, device-free.
 //! - [`engine`]: lock-free link between the UI thread and the audio callback.
-//! - `output` (native): the `cpal` streams.
+//! - [`output`]: the `cpal` streams.
 
 pub mod downmix;
 pub mod engine;
 pub mod mixer;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod output;
 pub mod output_labels;
 mod resample;
 pub mod test_signal;
+#[cfg(target_arch = "wasm32")]
+mod worklet_shim;
 
 use std::{ops::Range, sync::Arc};
 
@@ -156,10 +157,7 @@ impl OutputConfig {
     pub fn channel_order(&self) -> output_labels::ChannelOrder {
         match &self.host {
             Some(host) => output_labels::ChannelOrder::for_host(host),
-            #[cfg(not(target_arch = "wasm32"))]
             None => output_labels::ChannelOrder::for_host(output::default_host_name()),
-            #[cfg(target_arch = "wasm32")]
-            None => output_labels::ChannelOrder::Wav,
         }
     }
 }
@@ -390,8 +388,6 @@ fn db_to_gain(db: f32) -> f32 {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_arch = "wasm32"))]
 fn to_region(seconds: Range<f64>, sample_rate: u32) -> engine::Region {
     engine::Region {
         start: seconds_to_frame(seconds.start, sample_rate),
@@ -400,7 +396,6 @@ fn to_region(seconds: Range<f64>, sample_rate: u32) -> engine::Region {
 }
 
 /// Nearest output frame for a timeline time; negative times start at 0.
-#[cfg(not(target_arch = "wasm32"))]
 fn seconds_to_frame(seconds: f64, sample_rate: u32) -> Ix {
     (seconds * f64::from(sample_rate)).round().max(0.0) as Ix
 }
@@ -481,9 +476,7 @@ impl AbSide {
 #[derive(Debug, Default)]
 pub struct Playback {
     /// The test signal, when one plays; never at the same time as playback.
-    #[cfg(not(target_arch = "wasm32"))]
     test_signal: Option<TestSignal>,
-    #[cfg(not(target_arch = "wasm32"))]
     active: Option<Active>,
     /// Gain on all outputs in dB. Not saved. Set with [`Self::set_master_gain_db`].
     master_gain_db: f32,
@@ -493,7 +486,6 @@ pub struct Playback {
 }
 
 /// Pink noise on one output of the configured device, see [`Playback::set_test_output`].
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct TestSignal {
     stream: output::OutputStream,
@@ -501,7 +493,6 @@ struct TestSignal {
 }
 
 /// An open stream and the engine driving it.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct Active {
     stream: output::OutputStream,
@@ -528,7 +519,6 @@ struct Active {
     output_roles: output_labels::OutputRoles,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Active {
     /// Send the region that plays: the loop region when looping, else the selection (when
     /// playback stops at its end).
@@ -548,10 +538,7 @@ impl Playback {
 
     /// The output (0-based) the test signal plays on, if it plays.
     pub fn test_output(&self) -> Option<usize> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.test_signal.as_ref().map(|t| t.controls.output());
-        #[cfg(target_arch = "wasm32")]
-        return None;
+        self.test_signal.as_ref().map(|t| t.controls.output())
     }
 
     /// Play the test signal (pink noise at [`test_signal::LEVEL_DB`] times the master gain) on
@@ -568,101 +555,78 @@ impl Playback {
         output: Option<usize>,
         config: &OutputConfig,
     ) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let Some(output) = output else {
-                if self.test_signal.take().is_some() {
-                    tracing::info!("Test signal stopped by the user");
-                }
-                return Ok(());
-            };
-            if let Some(active) = self.active.take()
-                && active.engine.is_playing()
-            {
-                tracing::info!("Playback stopped: test signal started");
+        let Some(output) = output else {
+            if self.test_signal.take().is_some() {
+                tracing::info!("Test signal stopped by the user");
             }
-            if let Some(test) = &self.test_signal
-                && !test.stream.output.same_stream(config)
-            {
-                self.test_signal = None;
-            }
-            let gain = db_to_gain(self.master_gain_db);
-            let test = match self.test_signal.take() {
-                Some(test) => test,
-                None => {
-                    let controls = test_signal::Controls::new(output, gain);
-                    let c = controls.clone();
-                    let stream = output::OutputStream::open(
-                        config,
-                        config.sample_rate.for_file(48_000),
-                        move |nr_outputs| test_signal::Render::new(nr_outputs, c),
-                    )?;
-                    TestSignal { stream, controls }
-                }
-            };
-            let nr_outputs = test.stream.nr_outputs;
-            anyhow::ensure!(
-                output < nr_outputs,
-                "Output {} is not open: the stream has {nr_outputs}",
-                output + 1
-            );
-            test.controls.set_output(output);
-            tracing::info!(
-                "Test signal (pink noise, {} dBFS) on output {} of {}",
-                test_signal::LEVEL_DB,
-                output + 1,
-                test.stream.description
-            );
-            self.test_signal = Some(test);
-            Ok(())
-        }
-        #[cfg(target_arch = "wasm32")]
+            return Ok(());
+        };
+        if let Some(active) = self.active.take()
+            && active.engine.is_playing()
         {
-            let _ = config;
-            anyhow::ensure!(
-                output.is_none(),
-                "playback is not supported in the web build yet"
-            );
-            Ok(())
+            tracing::info!("Playback stopped: test signal started");
         }
+        if let Some(test) = &self.test_signal
+            && !test.stream.output.same_stream(config)
+        {
+            self.test_signal = None;
+        }
+        let gain = db_to_gain(self.master_gain_db);
+        let test = match self.test_signal.take() {
+            Some(test) => test,
+            None => {
+                let controls = test_signal::Controls::new(output, gain);
+                let c = controls.clone();
+                let stream = output::OutputStream::open(
+                    config,
+                    config.sample_rate.for_file(48_000),
+                    move |nr_outputs| test_signal::Render::new(nr_outputs, c),
+                )?;
+                TestSignal { stream, controls }
+            }
+        };
+        let nr_outputs = test.stream.nr_outputs;
+        anyhow::ensure!(
+            output < nr_outputs,
+            "Output {} is not open: the stream has {nr_outputs}",
+            output + 1
+        );
+        test.controls.set_output(output);
+        tracing::info!(
+            "Test signal (pink noise, {} dBFS) on output {} of {}",
+            test_signal::LEVEL_DB,
+            output + 1,
+            test.stream.description
+        );
+        self.test_signal = Some(test);
+        Ok(())
     }
 
     pub fn is_playing(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().is_some_and(|a| a.engine.is_playing());
-        #[cfg(target_arch = "wasm32")]
-        return false;
+        self.active.as_ref().is_some_and(|a| a.engine.is_playing())
     }
 
     /// Playhead in seconds on the timeline, while a stream is open.
     pub fn position_seconds(&self) -> Option<f64> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self
-            .active
+        self.active
             .as_ref()
-            .map(|a| a.engine.heard_position() as f64 / f64::from(a.stream.sample_rate));
-        #[cfg(target_arch = "wasm32")]
-        return None;
+            .map(|a| a.engine.heard_position() as f64 / f64::from(a.stream.sample_rate))
     }
 
     /// Give the running playback a new loop flag and loop region (timeline seconds; `None`
     /// loops everything). With loop off it goes back to the selection it started in.
     pub fn set_loop(&mut self, looping: bool, loop_region: Option<Range<f64>>) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active.loop_region = loop_region.map(|r| to_region(r, active.stream.sample_rate));
             active.looping = looping;
             active.send_region()?;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (looping, loop_region);
         Ok(())
     }
 
     /// Set the playing tracks' state (heard or silent, mono or downmix, trim; ramped) by their key,
     /// see [`TrackInput::key`]. Sends only changes; call once per frame.
     pub fn set_source_states(&mut self, state: impl Fn(u64) -> SourceState) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             for (source, (key, sent)) in active.sources.iter_mut().enumerate() {
                 let now = state(*key);
@@ -690,71 +654,52 @@ impl Playback {
                 }
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = state;
         Ok(())
     }
 
     /// Apply the "stop at selection end" setting to the running playback, when it changed.
     /// Call once per frame.
     pub fn set_stop_at_selection_end(&mut self, on: bool) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active
             && active.stop_at_selection_end != on
         {
             active.stop_at_selection_end = on;
             active.send_region()?;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = on;
         Ok(())
     }
 
     /// What the open stream plays on (device, channels, rate, buffer), if one is open.
     pub fn stream_description(&self) -> Option<&str> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().map(|a| a.stream.description.as_str());
-        #[cfg(target_arch = "wasm32")]
-        return None;
+        self.active.as_ref().map(|a| a.stream.description.as_str())
     }
 
     /// Dropouts (buffer underruns) since the stream opened.
     pub fn xruns(&self) -> Option<u32> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().map(|a| {
+        self.active.as_ref().map(|a| {
             a.stream
                 .health
                 .xruns
                 .load(std::sync::atomic::Ordering::Relaxed)
-        });
-        #[cfg(target_arch = "wasm32")]
-        return None;
+        })
     }
 
     /// Output channels of the open stream (playback or test signal).
     pub fn stream_nr_outputs(&self) -> Option<usize> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self
-            .active
+        self.active
             .as_ref()
             .map(|a| a.stream.nr_outputs)
-            .or_else(|| self.test_signal.as_ref().map(|t| t.stream.nr_outputs));
-        #[cfg(target_arch = "wasm32")]
-        return None;
+            .or_else(|| self.test_signal.as_ref().map(|t| t.stream.nr_outputs))
     }
 
     /// Sample rate of the open stream.
     pub fn stream_sample_rate(&self) -> Option<u32> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().map(|a| a.stream.sample_rate);
-        #[cfg(target_arch = "wasm32")]
-        return None;
+        self.active.as_ref().map(|a| a.stream.sample_rate)
     }
 
     /// Play on with `downmix`: the sources crossfade to its wires over the fade length, without
     /// a new mixer or a seek. Nothing happens without a stream.
     pub fn set_downmix(&mut self, downmix: Downmix) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             let Routing {
                 wires, mono_wires, ..
@@ -774,46 +719,30 @@ impl Playback {
                 .send(engine::Command::SetWires(Box::new(new_wires)))?;
             active.downmix = downmix;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = downmix;
         Ok(())
     }
 
     /// Whether a stream plays with another downmix than `downmix`.
     pub fn downmix_differs(&self, downmix: &Downmix) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.active.as_ref().is_some_and(|a| a.downmix != *downmix);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = downmix;
-            false
-        }
+        self.active.as_ref().is_some_and(|a| a.downmix != *downmix)
     }
 
     /// Whether a stream is open with other output settings than `output`. Labels only matter
     /// for playback (they route it), not for the test signal.
     pub fn output_differs(&self, output: &OutputConfig) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self
-            .active
+        self.active
             .as_ref()
             .is_some_and(|a| a.stream.output != *output)
             || self
                 .test_signal
                 .as_ref()
-                .is_some_and(|t| !t.stream.output.same_stream(output));
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = output;
-            false
-        }
+                .is_some_and(|t| !t.stream.output.same_stream(output))
     }
 
     /// When the open stream stopped by itself (device gone or changed; the audio callback is
     /// already silent), close it and say why. Never reopens: the user presses play again.
     /// Returns whether it stopped. Call once per frame.
     pub fn close_if_stopped(&mut self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &self.active
             && let Some(reason) = active.stream.health.stopped()
         {
@@ -823,7 +752,6 @@ impl Playback {
             self.active = None;
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(test) = &self.test_signal
             && let Some(reason) = test.stream.health.stopped()
         {
@@ -846,12 +774,9 @@ impl Playback {
 
     /// Close the output streams (playback and test signal); the next play opens it again.
     pub fn close(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.active = None;
-            if self.test_signal.take().is_some() {
-                tracing::info!("Test signal stopped: output closed");
-            }
+        self.active = None;
+        if self.test_signal.take().is_some() {
+            tracing::info!("Test signal stopped: output closed");
         }
     }
 
@@ -862,12 +787,10 @@ impl Playback {
     /// Set the gain on all outputs; applies right away while playing (ramped).
     pub fn set_master_gain_db(&mut self, db: f32) -> Result<()> {
         self.master_gain_db = db.clamp(Self::MIN_GAIN_DB, Self::MAX_GAIN_DB);
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(test) = &self.test_signal {
             test.controls
                 .set_master_gain(db_to_gain(self.master_gain_db));
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active
                 .engine
@@ -881,26 +804,20 @@ impl Playback {
     /// Highest output level in dBFS since the last [`Self::reset_peak`]; above 0 it clipped.
     /// `None` before any sound.
     pub fn peak_db(&self) -> Option<f32> {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self
-            .active
+        self.active
             .as_ref()
             .map(|a| a.engine.peak())
             .filter(|&peak| peak > 0.0)
-            .map(|peak| 20.0 * peak.log10());
-        #[cfg(target_arch = "wasm32")]
-        return None;
+            .map(|peak| 20.0 * peak.log10())
     }
 
     pub fn reset_peak(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &self.active {
             active.engine.reset_peak();
         }
     }
 
     pub fn pause(&mut self) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active.stop_expected = true;
             tracing::info!(
@@ -915,7 +832,6 @@ impl Playback {
     /// Log when the engine stopped by itself (end of the selection or of the content), so every
     /// stop is traceable. Call once per frame.
     pub fn log_stops(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             let playing = active.engine.is_playing();
             if active.was_playing && !playing && !active.stop_expected {
@@ -961,108 +877,99 @@ impl Playback {
         selection: Option<Range<f64>>,
         transport: &Transport,
     ) -> Result<()> {
-        #[cfg(not(target_arch = "wasm32"))]
+        if self.test_signal.take().is_some() {
+            tracing::info!("Test signal stopped: playback started");
+        }
+        let looping = transport.looping;
+        let wanted_rate = config.output.sample_rate.for_file(request.sample_rate);
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|a| a.wanted_rate != wanted_rate || a.stream.output != config.output)
         {
-            if self.test_signal.take().is_some() {
-                tracing::info!("Test signal stopped: playback started");
-            }
-            let looping = transport.looping;
-            let wanted_rate = config.output.sample_rate.for_file(request.sample_rate);
-            if self
-                .active
-                .as_ref()
-                .is_none_or(|a| a.wanted_rate != wanted_rate || a.stream.output != config.output)
-            {
-                // Drop the old stream first: some devices allow only one.
-                self.active = None;
-                let (engine, stream) = {
-                    let mut engine = None;
-                    let stream =
-                        output::OutputStream::open(&config.output, wanted_rate, |nr_outputs| {
-                            let (e, callback) = engine::new(nr_outputs);
-                            engine = Some(e);
-                            callback
-                        })?;
-                    (engine.expect("open calls make_callback"), stream)
+            // Drop the old stream first: some devices allow only one.
+            self.active = None;
+            let (engine, stream) = {
+                let mut engine = None;
+                let stream =
+                    output::OutputStream::open(&config.output, wanted_rate, |nr_outputs| {
+                        let (e, callback) = engine::new(nr_outputs);
+                        engine = Some(e);
+                        callback
+                    })?;
+                (engine.expect("open calls make_callback"), stream)
+            };
+            self.active = Some(Active {
+                stream,
+                engine,
+                wanted_rate,
+                selection: None,
+                loop_region: None,
+                looping,
+                stop_at_selection_end: config.stop_at_selection_end,
+                was_playing: false,
+                stop_expected: false,
+                sources: Vec::new(),
+                downmix: Downmix::default(),
+                tracks: Vec::new(),
+                output_roles: Vec::new(),
+            });
+        }
+        let active = self.active.as_mut().expect("stream opened above");
+        active
+            .engine
+            .send(engine::Command::SetMasterGain(db_to_gain(
+                self.master_gain_db,
+            )))?;
+        let (output_roles, _) = config.output.output_roles(active.stream.nr_outputs);
+        active.downmix = config.downmix();
+        active.tracks = request.tracks.iter().map(|t| (t.role, t.group)).collect();
+        active.output_roles = output_roles.clone();
+        let mixer = build_mixer(
+            &request,
+            &output_roles,
+            active.downmix.clone(),
+            active.stream.sample_rate,
+        )?;
+        let fade_frames = config.fade_frames(active.stream.sample_rate);
+        active
+            .engine
+            .send(engine::Command::SetFadeFrames(fade_frames))?;
+        let rate = active.stream.sample_rate;
+        active.selection = selection.map(|r| to_region(r, rate));
+        active.loop_region = transport.loop_region.clone().map(|r| to_region(r, rate));
+        active.looping = looping;
+        active.stop_at_selection_end = config.stop_at_selection_end;
+        active.stop_expected = false;
+        tracing::info!(
+            "Playback started at {start_seconds:.3} s on {}",
+            active.stream.description
+        );
+        // The model chose the start (see `start_position`); play exactly there.
+        let start = seconds_to_frame(start_seconds, rate);
+        active.sources = request
+            .tracks
+            .iter()
+            .map(|t| {
+                let state = SourceState {
+                    audible: t.audible,
+                    mono: t.mono,
+                    gain_db: t.gain_db,
                 };
-                self.active = Some(Active {
-                    stream,
-                    engine,
-                    wanted_rate,
-                    selection: None,
-                    loop_region: None,
-                    looping,
-                    stop_at_selection_end: config.stop_at_selection_end,
-                    was_playing: false,
-                    stop_expected: false,
-                    sources: Vec::new(),
-                    downmix: Downmix::default(),
-                    tracks: Vec::new(),
-                    output_roles: Vec::new(),
-                });
-            }
-            let active = self.active.as_mut().expect("stream opened above");
-            active
-                .engine
-                .send(engine::Command::SetMasterGain(db_to_gain(
-                    self.master_gain_db,
-                )))?;
-            let (output_roles, _) = config.output.output_roles(active.stream.nr_outputs);
-            active.downmix = config.downmix();
-            active.tracks = request.tracks.iter().map(|t| (t.role, t.group)).collect();
-            active.output_roles = output_roles.clone();
-            let mixer = build_mixer(
-                &request,
-                &output_roles,
-                active.downmix.clone(),
-                active.stream.sample_rate,
-            )?;
-            let fade_frames = config.fade_frames(active.stream.sample_rate);
-            active
-                .engine
-                .send(engine::Command::SetFadeFrames(fade_frames))?;
-            let rate = active.stream.sample_rate;
-            active.selection = selection.map(|r| to_region(r, rate));
-            active.loop_region = transport.loop_region.clone().map(|r| to_region(r, rate));
-            active.looping = looping;
-            active.stop_at_selection_end = config.stop_at_selection_end;
-            active.stop_expected = false;
-            tracing::info!(
-                "Playback started at {start_seconds:.3} s on {}",
-                active.stream.description
-            );
-            // The model chose the start (see `start_position`); play exactly there.
-            let start = seconds_to_frame(start_seconds, rate);
-            active.sources = request
-                .tracks
-                .iter()
-                .map(|t| {
-                    let state = SourceState {
-                        audible: t.audible,
-                        mono: t.mono,
-                        gain_db: t.gain_db,
-                    };
-                    (t.key, state)
-                })
-                .collect();
-            active
-                .engine
-                .send(engine::Command::SetMixer(Box::new(mixer)))?;
-            active.send_region()?;
-            active.engine.send(engine::Command::Seek(start))?;
-            active.engine.send(engine::Command::Play)?;
-            Ok(())
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (config, request, start_seconds, selection, transport);
-            anyhow::bail!("playback is not supported in the web build yet")
-        }
+                (t.key, state)
+            })
+            .collect();
+        active
+            .engine
+            .send(engine::Command::SetMixer(Box::new(mixer)))?;
+        active.send_region()?;
+        active.engine.send(engine::Command::Seek(start))?;
+        active.engine.send(engine::Command::Play)?;
+        Ok(())
     }
 
     /// Free mixers the audio thread has replaced. Call once per frame.
     pub fn collect_garbage(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(active) = &mut self.active {
             active.engine.collect_garbage();
         }

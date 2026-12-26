@@ -78,9 +78,17 @@ wasm-bindgen-futures = "=0.4.58"
 wasm-bindgen = "=0.2.108"
 js-sys = "=0.3.85"
 web-sys = { version = "=0.3.85", features = [
+    # The output's channel count, see `playback::output::browser_max_channels`.
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioNode",
+    "BaseAudioContext",
 ] } # to access the DOM (to hide the loading text)
 console_error_panic_hook = "0.1"
 wasm-bindgen-rayon = { version = "1.3.0", features = ["no-bundler"] }
+# Playback through an AudioWorklet: the audio callback runs on the browser's audio thread
+# (needs the atomics and shared memory the threaded build already has).
+cpal = { version = "0.18.2", features = ["audioworklet"] }
 
 [profile.release]
 opt-level = 2 # fast and small wasm
