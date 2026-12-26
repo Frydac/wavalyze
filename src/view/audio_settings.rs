@@ -38,7 +38,9 @@ impl DeviceCache {
 /// Width of the combo boxes; longer names are truncated (the full name is in the hover).
 const COMBO_WIDTH: f32 = 220.0;
 
-pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>) {
+/// The audio output settings: device and stream, then the output labels. Returns whether the
+/// downmix editor is to open.
+pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>) -> bool {
     super::config::section(ui, "Audio output", |ui| {
         // Startup time matters more than playback: nothing touches the audio system until the
         // user plays or asks for the devices here.
@@ -57,7 +59,15 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>)
             device_settings(ui, model, cache);
         }
     });
-    super::config::section(ui, "Outputs", |ui| output_labels(ui, model));
+    let mut open_downmix = false;
+    super::config::section(ui, "Outputs", |ui| {
+        output_labels(ui, model);
+        open_downmix = ui
+            .button("Downmix matrix…")
+            .on_hover_text("Gains from each input role to these outputs.")
+            .clicked();
+    });
+    open_downmix
 }
 
 /// Speaker role per output of the chosen device. Needs no device probing: the count is the open
@@ -65,7 +75,8 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, cache: &mut Option<DeviceCache>)
 /// What the output labels are for.
 const OUTPUTS_HELP: &str = "Which speaker each output of the device feeds.
 
-• Used to downmix: stereo plays on the outputs labelled L and R, mono on C when chosen
+• Used to downmix: each input role plays on the outputs of its role, or folds onto the nearest
+  ones (see the Downmix matrix); with no outputs labelled L and R, stereo on outputs 1 and 2
 • Saved per device, so each device keeps its own labels
 • ⏵ plays a test noise on one output, to hear which speaker it feeds
 • Your system may still remap outputs (e.g. one channel to both headphone sides)";

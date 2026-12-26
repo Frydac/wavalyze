@@ -560,6 +560,162 @@ impl Model {
     }
 }
 
+impl Model {
+    /// Output count the downmix is for: the open stream's, else what the next play opens (the
+    /// chosen channel count, or stereo); and whether a stream is open.
+    fn downmix_nr_outputs(&self) -> (usize, bool) {
+        let config = &self.user_config.playback;
+        match self.playback.stream_nr_outputs() {
+            Some(nr_outputs) => (nr_outputs, true),
+            None => (config.output.channels.map_or(2, usize::from), false),
+        }
+    }
+
+    /// The downmix matrix for the current output layout, as the editor shows it. Rows: the roles
+    /// the open tracks play as, plus M (any track can play as mono); with `all_roles` every role.
+    pub fn downmix_matrix(&self, all_roles: bool) -> DownmixMatrix {
+        use strum::IntoEnumIterator;
+
+        use crate::playback::downmix::DownmixEngine;
+        let config = &self.user_config.playback;
+        let (nr_outputs, stream_open) = self.downmix_nr_outputs();
+        let (output_roles, _) = config.output.output_roles(nr_outputs);
+        let (routed, fallback) = crate::playback::output_labels::downmix_outputs(&output_roles);
+        let outputs: Vec<(usize, Id)> = routed
+            .iter()
+            .enumerate()
+            .filter_map(|(index, role)| Some((index, (*role)?)))
+            .collect();
+        let output_ids: Vec<Id> = outputs.iter().map(|&(_, role)| role).collect();
+        let rows: Vec<Id> = if all_roles {
+            Id::iter().collect()
+        } else {
+            let tracks: Vec<(Option<Id>, usize)> = self
+                .playing_tracks()
+                .iter()
+                .map(|&(_, _, role, group)| (role, group))
+                .collect();
+            let routing = crate::playback::routing(&tracks, &output_roles, &config.downmix());
+            let mut rows = routing.roles;
+            rows.push(Id::Mono);
+            rows.sort_by_key(|&id| id as u32);
+            rows.dedup();
+            rows
+        };
+        let downmix = config.downmix();
+        let defaults = downmix.defaults.plan(&rows, &output_ids);
+        let current = downmix.plan(&rows, &output_ids);
+        let gain = |plan: &crate::playback::downmix::DownmixPlan, from: Id, to: Id| {
+            plan.wires
+                .iter()
+                .find(|w| w.from == from && w.to == to)
+                .map(|w| w.gain)
+        };
+        let cells = rows
+            .iter()
+            .map(|&from| {
+                output_ids
+                    .iter()
+                    .map(|&to| DownmixCell {
+                        default: gain(&defaults, from, to),
+                        gain: gain(&current, from, to),
+                        overridden: downmix.overrides.get(&output_ids, from, to).is_some(),
+                    })
+                    .collect()
+            })
+            .collect();
+        DownmixMatrix {
+            outputs,
+            rows,
+            cells,
+            nr_outputs,
+            stream_open,
+            fallback,
+        }
+    }
+
+    /// Change one cell of the current layout's downmix: a gain in dB, `None` for not connected.
+    /// A value equal to the default (with the rows of [`Self::downmix_matrix`] for
+    /// `all_roles`, as LFE's default depends on LFE2) removes the change, so only real changes
+    /// are kept.
+    pub fn set_downmix_cell(&mut self, from: Id, to: Id, db: Option<f32>, all_roles: bool) {
+        let matrix = self.downmix_matrix(all_roles);
+        let outputs: Vec<Id> = matrix.outputs.iter().map(|&(_, role)| role).collect();
+        let default = matrix
+            .rows
+            .iter()
+            .position(|&row| row == from)
+            .zip(outputs.iter().position(|&o| o == to))
+            .and_then(|(r, c)| matrix.cells[r][c].default);
+        let overrides = &mut self.user_config.playback.downmix_overrides;
+        let same = match (db, default) {
+            (None, None) => true,
+            (Some(db), Some(gain)) => {
+                (db - crate::audio::db::gain_to_db(gain)).abs() < DOWNMIX_DB_STEP / 2.0
+            }
+            _ => false,
+        };
+        if same {
+            overrides.reset(&outputs, from, to);
+        } else {
+            overrides.set(&outputs, from, to, db.unwrap_or(f32::NEG_INFINITY));
+        }
+    }
+
+    /// Back to the default for one cell of the current layout.
+    pub fn reset_downmix_cell(&mut self, from: Id, to: Id) {
+        let outputs = self.downmix_matrix(false).output_ids();
+        self.user_config
+            .playback
+            .downmix_overrides
+            .reset(&outputs, from, to);
+    }
+
+    /// Back to the defaults for the whole current layout.
+    pub fn reset_downmix_layout(&mut self) {
+        let outputs = self.downmix_matrix(false).output_ids();
+        self.user_config
+            .playback
+            .downmix_overrides
+            .reset_layout(&outputs);
+    }
+}
+
+/// Resolution of downmix gains in the editor, in dB.
+pub const DOWNMIX_DB_STEP: f32 = 0.1;
+
+/// The downmix matrix for one output layout, see [`Model::downmix_matrix`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownmixMatrix {
+    /// Columns: device output index and its role, in output order.
+    pub outputs: Vec<(usize, Id)>,
+    /// Input roles, in channel id order.
+    pub rows: Vec<Id>,
+    /// `cells[row][column]`.
+    pub cells: Vec<Vec<DownmixCell>>,
+    pub nr_outputs: usize,
+    /// `false`: no stream is open; the layout is that of the outputs the next play opens.
+    pub stream_open: bool,
+    /// No outputs are labelled L and R: the downmix plays on the first two.
+    pub fallback: bool,
+}
+
+impl DownmixMatrix {
+    /// The output roles, the layout the changes are kept for.
+    pub fn output_ids(&self) -> Vec<Id> {
+        self.outputs.iter().map(|&(_, role)| role).collect()
+    }
+}
+
+/// One cell of the downmix matrix: linear gains, `None` for not connected.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DownmixCell {
+    pub default: Option<f32>,
+    pub gain: Option<f32>,
+    /// The user changed this cell.
+    pub overridden: bool,
+}
+
 /// Where one track plays, see [`Model::track_routing`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackRouting {
@@ -816,6 +972,48 @@ mod tests {
         let left = model.track_routing(ids[0]).unwrap();
         assert!(left.mono);
         assert_eq!(left.outputs.len(), 2);
+    }
+
+    #[test]
+    fn downmix_matrix_shows_the_playing_roles_and_keeps_only_real_changes() {
+        use crate::audio::Id;
+        let (mut model, ids) =
+            three_tracks("downmix_matrix_shows_the_playing_roles_and_keeps_only_real_changes");
+        let matrix = model.downmix_matrix(false);
+        assert_eq!(matrix.rows, [Id::Left, Id::Right, Id::Mono]);
+        assert_eq!(matrix.outputs, [(0, Id::Left), (1, Id::Right)]);
+        assert_eq!(
+            matrix.cells[0][0],
+            super::DownmixCell {
+                default: Some(1.0),
+                gain: Some(1.0),
+                overridden: false
+            }
+        );
+        assert_eq!(matrix.cells[0][1].gain, None, "L does not play on R");
+        assert_eq!(model.downmix_matrix(true).rows.len(), 31, "every role");
+
+        // The default value keeps nothing; a change shows and routes.
+        model.set_downmix_cell(Id::Left, Id::Left, Some(0.0), false);
+        model.set_downmix_cell(Id::Left, Id::Right, None, false);
+        assert_eq!(
+            model.user_config.playback.downmix_overrides,
+            Default::default()
+        );
+        model.set_downmix_cell(Id::Left, Id::Right, Some(-6.0), false);
+        let cell = model.downmix_matrix(false).cells[0][1];
+        assert!(cell.overridden);
+        assert!((cell.gain.unwrap() - 0.501).abs() < 1e-3);
+        assert_eq!(model.track_routing(ids[0]).unwrap().outputs.len(), 2);
+
+        model.reset_downmix_cell(Id::Left, Id::Right);
+        assert!(!model.downmix_matrix(false).cells[0][1].overridden);
+        model.set_downmix_cell(Id::Mono, Id::Left, None, false);
+        model.reset_downmix_layout();
+        assert_eq!(
+            model.user_config.playback.downmix_overrides,
+            Default::default()
+        );
     }
 
     #[test]

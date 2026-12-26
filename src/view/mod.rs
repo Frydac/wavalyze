@@ -10,6 +10,7 @@ pub mod channel_interpretation;
 pub mod config;
 pub mod db_ruler;
 pub mod diff_pairing;
+mod downmix;
 pub mod drop_choice;
 pub mod file;
 mod file_loader;
@@ -80,6 +81,7 @@ pub struct View {
     settings_tab: config::SettingsTab,
     #[cfg(not(target_arch = "wasm32"))]
     audio_devices: Option<audio_settings::DeviceCache>,
+    downmix_window: downmix::DownmixWindow,
 }
 
 impl View {
@@ -99,6 +101,7 @@ impl View {
             settings_tab: config::SettingsTab::default(),
             #[cfg(not(target_arch = "wasm32"))]
             audio_devices: None,
+            downmix_window: downmix::DownmixWindow::default(),
         }
     }
 
@@ -172,6 +175,7 @@ impl View {
         self.ui_loading_modal(ctx);
         diff_pairing::ui_modal(ctx, &mut self.model);
         drop_choice::ui_modal(ctx, &mut self.model);
+        self.downmix_window.ui(ctx, &mut self.model);
         self.ui_tracing_window(ctx);
 
         let had_dropped_files = self.handle_drag_and_drop_into_app(ctx);
@@ -271,8 +275,21 @@ impl View {
                             }
                             config::SettingsTab::Playback => {
                                 config::show_playback(ui, &mut self.model.user_config);
+                                if ui
+                                    .button("Downmix matrix…")
+                                    .on_hover_text(
+                                        "Gains from each input role to each output, for the \
+                                         current output layout.",
+                                    )
+                                    .clicked()
+                                {
+                                    self.downmix_window.open = true;
+                                }
                                 #[cfg(not(target_arch = "wasm32"))]
-                                audio_settings::ui(ui, &mut self.model, &mut self.audio_devices);
+                                if audio_settings::ui(ui, &mut self.model, &mut self.audio_devices)
+                                {
+                                    self.downmix_window.open = true;
+                                }
                             }
                             config::SettingsTab::Shortcuts => {
                                 config::show_shortcuts(ui, &mut self.model.user_config)
@@ -479,6 +496,10 @@ impl View {
                         .clicked()
                     {
                         self.model.user_config.save_to_storage();
+                        ui.close_menu();
+                    }
+                    if ui.button("Downmix matrix…").clicked() {
+                        self.downmix_window.open = true;
                         ui.close_menu();
                     }
                     ui.menu_button("Theme", egui::widgets::global_theme_preference_buttons);

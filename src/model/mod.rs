@@ -46,7 +46,7 @@ pub use jobs::FinishedJob;
 // pub use self::hover_info::HoverInfo;
 use crate::audio;
 pub use action::Action;
-pub use playback::TrackRouting;
+pub use playback::{DownmixCell, DownmixMatrix, TrackRouting};
 
 use anyhow::Result;
 use std::sync::mpsc::{Receiver, Sender};
