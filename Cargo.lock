@@ -4202,6 +4202,7 @@ dependencies = [
  "notify",
  "num-traits",
  "rayon",
+ "realfft",
  "rfd",
  "rtrb",
  "rubato",

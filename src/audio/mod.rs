@@ -9,6 +9,7 @@ pub mod manager;
 pub mod rms;
 pub mod sample;
 pub mod sample_rect2;
+pub mod stft;
 pub mod thumbnail;
 pub mod util;
 

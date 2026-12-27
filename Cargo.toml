@@ -63,6 +63,8 @@ rtrb = "0.4.1"
 # Config patches (settings changes as actions) and the config file.
 toml = "0.8.19"
 rubato = "5.1.1"
+# Spectrogram: short-time FFT of real samples.
+realfft = "3.5.1"
 
 
 # native:
