@@ -70,9 +70,7 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
         .on_hover_text("Show or hide all tracks")
         .changed()
     {
-        for track_id in model.tracks.tracks_order.clone() {
-            model.tracks.set_track_visibility(track_id, all_visible);
-        }
+        model.actions.push(Action::SetAllTracksVisible(all_visible));
     }
     ui.separator();
 
@@ -103,11 +101,11 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
 
             let row = egui::Frame::new().fill(fill).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let mut checked = visible;
-                    let response = ui.add(egui::Checkbox::without_text(&mut checked));
-                    if response.changed() {
-                        model.tracks.set_track_visibility(track_id, checked);
-                    }
+                    super::mute_solo::visible_checkbox(
+                        ui,
+                        model,
+                        super::mute_solo::Target::Track(track_id),
+                    );
                     for accent in track::accent_colors(model, track_id).into_iter().flatten() {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());

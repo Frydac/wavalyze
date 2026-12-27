@@ -1,5 +1,5 @@
-//! Left-panel "Groups" tab: every group with its A/B tag, ◎ M S, trim and its tracks (each
-//! with its own trim). Every track is in exactly one group: its bed's, its file's, or Other.
+//! Left-panel "Groups" tab: every group with its show/hide checkbox, A/B tag, ◎ M S, trim and
+//! its tracks (each with its own checkbox and trim). Every track is in exactly one group: its bed's, its file's, or Other.
 
 use crate::{
     model::{Model, groups::GroupId},
@@ -30,6 +30,7 @@ fn group_row(ui: &mut egui::Ui, model: &mut Model, group: GroupId) {
     ui.add_space(4.0);
     egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
         .show_header(ui, |ui| {
+            super::mute_solo::visible_checkbox(ui, model, super::mute_solo::Target::Group(group));
             if let Some(accent) = accent(model, group) {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 14.0), egui::Sense::hover());
                 ui.painter().rect_filled(rect, 2.0, accent);
@@ -54,17 +55,24 @@ fn group_row(ui: &mut egui::Ui, model: &mut Model, group: GroupId) {
                 let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
                 ui.allocate_ui_with_layout(
                     row,
-                    egui::Layout::right_to_left(egui::Align::Center),
+                    egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        super::mute_solo::gain_drag(
+                        super::mute_solo::visible_checkbox(
                             ui,
                             model,
                             super::mute_solo::Target::Track(track_id),
                         );
-                        let label = add_row_label(ui, track::track_label(model, track_id));
-                        if let Some(hover_info) = track::header_hover_info(model, track_id) {
-                            label.on_hover_ui(move |ui| hover_info.show(ui, track_id));
-                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            super::mute_solo::gain_drag(
+                                ui,
+                                model,
+                                super::mute_solo::Target::Track(track_id),
+                            );
+                            let label = add_row_label(ui, track::track_label(model, track_id));
+                            if let Some(hover_info) = track::header_hover_info(model, track_id) {
+                                label.on_hover_ui(move |ui| hover_info.show(ui, track_id));
+                            }
+                        });
                     },
                 );
             }

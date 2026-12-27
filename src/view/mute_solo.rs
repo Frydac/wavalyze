@@ -1,5 +1,6 @@
-//! Per-track controls: play-as-mono, mute and solo buttons (◎ M S), the A/B tag, the trim, and
-//! the lanes tag (waveform, spectrogram, both), for a track or all tracks of a group or file.
+//! Per-track controls: play-as-mono, mute and solo buttons (◎ M S), the A/B tag, the trim, the
+//! lanes tag (waveform, spectrogram, both) and the show/hide checkbox, for a track or all tracks
+//! of a group or file.
 
 use crate::{
     model::{
@@ -313,6 +314,64 @@ fn paint_grid(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
             ui.painter()
                 .rect_filled(cell_rect, 0.0, color.gamma_multiply(strength));
         }
+    }
+}
+
+/// The show/hide checkbox; checked with all tracks shown, a dash when only some are. Click:
+/// show or hide; Shift+click on a track: all tracks of its group. Ctrl+click: show only these
+/// (hide all other tracks), or all tracks again when these already were the only ones shown.
+pub fn visible_checkbox(ui: &mut egui::Ui, model: &mut Model, target: Target) {
+    let tracks: Vec<TrackId> = match target {
+        Target::Track(id) => vec![id],
+        Target::Group(group) => model.group_track_ids(group),
+        Target::File(file_id) => model.file_track_ids(file_id),
+    }
+    .into_iter()
+    .filter(|&id| model.tracks.get_track(id).is_some())
+    .collect();
+    let Some(&track_id) = tracks.first() else {
+        return;
+    };
+    let state = FlagState::of(
+        tracks
+            .iter()
+            .filter_map(|&id| model.tracks.get_track(id).map(|t| t.visible)),
+    );
+    let modifiers = ui.input(|i| i.modifiers);
+    let (scope, what, only, shift_note) = match target {
+        Target::Track(_) if modifiers.shift => {
+            (FlagScope::Group, "this track", "this track", SHIFT_NOTE)
+        }
+        Target::Track(_) => (FlagScope::Track, "this track", "this track", SHIFT_NOTE),
+        Target::Group(_) => (
+            FlagScope::Group,
+            "all tracks of this group",
+            "this group's tracks",
+            "",
+        ),
+        Target::File(_) => (
+            FlagScope::File,
+            "all tracks of this file",
+            "this file's tracks",
+            "",
+        ),
+    };
+    let mut checked = state == FlagState::On;
+    let hover = format!(
+        "• Click: show or hide {what}{shift_note}\n\
+         • Ctrl+click: show only {only} (hide all other tracks); again: show all tracks"
+    );
+    let response = ui
+        .add(egui::Checkbox::without_text(&mut checked).indeterminate(state == FlagState::Mixed))
+        .on_hover_text(hover);
+    if response.clicked() {
+        model.actions.push(Action::SetTracksVisible {
+            track_id,
+            scope,
+            // Some shown: show all.
+            visible: state != FlagState::On,
+            exclusive: modifiers.command,
+        });
     }
 }
 

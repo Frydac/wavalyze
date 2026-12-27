@@ -5,7 +5,7 @@
 //! discovery, and audio replacement stay in the model so drawing does not perform disk work.
 
 use crate::{
-    model::{Action, FileVisibilityState, Model},
+    model::{Action, Model},
     view::{grid::KeyValueGrid, util::add_row_label},
     wav,
     wav::file::FileId,
@@ -24,7 +24,6 @@ struct FileRow {
     title: String,
     color: egui::Color32,
     hover_text: String,
-    visibility: FileVisibilityState,
     sample_ix_offset: crate::audio::sample::Ix,
     metadata: Vec<(&'static str, String)>,
     channels: Vec<ChannelRow>,
@@ -39,8 +38,8 @@ struct FileRow {
 #[derive(Debug, Clone)]
 struct ChannelRow {
     buffer_id: Option<crate::audio::BufferId>,
+    track_id: Option<crate::model::track::TrackId>,
     label: String,
-    visible: bool,
     missing_track: bool,
 }
 
@@ -69,9 +68,6 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                 title: file_title(file),
                 color: model.files.color(file_id).unwrap_or_default(),
                 hover_text: format!("{file}"),
-                visibility: model
-                    .file_visibility_state_for(file_id)
-                    .unwrap_or(FileVisibilityState::NoneVisible),
                 sample_ix_offset: file.sample_ix_offset,
                 metadata: metadata_rows(file),
                 channels: channel_rows(model, file),
@@ -84,7 +80,6 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
 
         for row in rows {
             ui.push_id(("file_tree", row.file_id), |ui| {
-                let mut root_checked = row.visibility == FileVisibilityState::AllVisible;
                 let id = ui.make_persistent_id(("file_header", row.file_id));
                 ui.add_space(4.0);
                 let (_, header, _) = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -93,14 +88,11 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                     true,
                 )
                 .show_header(ui, |ui| {
-                    let response = ui.add(
-                        egui::Checkbox::without_text(&mut root_checked)
-                            .indeterminate(row.visibility == FileVisibilityState::PartiallyVisible),
+                    super::mute_solo::visible_checkbox(
+                        ui,
+                        model,
+                        super::mute_solo::Target::File(row.file_id),
                     );
-                    if response.changed() {
-                        let make_visible = row.visibility != FileVisibilityState::AllVisible;
-                        model.set_file_visible_for(row.file_id, make_visible);
-                    }
                     let mut color = row.color;
                     if egui::color_picker::color_edit_button_srgba(ui, &mut color, egui::color_picker::Alpha::Opaque)
                         .on_hover_text("File color — click to change")
@@ -288,15 +280,15 @@ fn file_drop_target(ui: &mut egui::Ui, model: &mut Model, file_id: FileId, heade
 fn ui_channels(ui: &mut egui::Ui, model: &mut Model, channels: &[ChannelRow]) {
     for channel in channels {
         ui.horizontal(|ui| {
-            let mut checked = channel.visible;
-            let response = ui.add_enabled(
-                !channel.missing_track,
-                egui::Checkbox::without_text(&mut checked),
-            );
-            if response.changed()
-                && let Some(buffer_id) = channel.buffer_id
-            {
-                model.set_channel_visible(buffer_id, checked);
+            match channel.track_id {
+                Some(track_id) => super::mute_solo::visible_checkbox(
+                    ui,
+                    model,
+                    super::mute_solo::Target::Track(track_id),
+                ),
+                None => {
+                    ui.add_enabled(false, egui::Checkbox::without_text(&mut false));
+                }
             }
             let channel_label = if channel.buffer_id.is_none() {
                 format!("{} (not loaded)", channel.label)
@@ -399,13 +391,13 @@ fn channel_rows(model: &Model, file: &wav::file::File) -> Vec<ChannelRow> {
     (0..file.total_nr_channels)
         .map(|ch_ix| {
             let channel = file.channels.get(&ch_ix);
-            let track = channel.and_then(|channel| {
-                model
-                    .find_track_id_for_buffer(channel.buffer_id)
-                    .and_then(|track_id| model.tracks.get_track(track_id))
-            });
+            let track_id = channel
+                .and_then(|channel| model.find_track_id_for_buffer(channel.buffer_id))
+                .filter(|&track_id| model.tracks.get_track(track_id).is_some());
+            let track = track_id.and_then(|track_id| model.tracks.get_track(track_id));
             ChannelRow {
                 buffer_id: channel.map(|channel| channel.buffer_id),
+                track_id,
                 label: channel_label(
                     ch_ix,
                     channel
@@ -413,7 +405,6 @@ fn channel_rows(model: &Model, file: &wav::file::File) -> Vec<ChannelRow> {
                         .unwrap_or(resolved.channels[ch_ix].id),
                     resolved.channels[ch_ix].padding,
                 ),
-                visible: track.is_some_and(|track| track.visible),
                 missing_track: track.is_none(),
             }
         })

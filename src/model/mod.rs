@@ -30,6 +30,7 @@ pub mod track_selection;
 pub mod tracks;
 pub mod types;
 pub mod view_buffer;
+mod visibility;
 
 // Domain modules own their state; cross-collection operations remain small Model coordinators.
 // See test_support for fixtures shared by collection and coordination tests.

@@ -250,6 +250,15 @@ pub enum Action {
         scope: FlagScope,
         exclusive: bool,
     },
+    /// Show or hide the tracks `scope` reaches from a track; `exclusive`: show only these, or
+    /// all again when they already were the only ones shown.
+    SetTracksVisible {
+        track_id: TrackId,
+        scope: FlagScope,
+        visible: bool,
+        exclusive: bool,
+    },
+    SetAllTracksVisible(bool),
     /// Put the tracks `scope` reaches from a track on an A/B side, or on none.
     SetTrackAb {
         track_id: TrackId,
@@ -555,6 +564,13 @@ impl Action {
                 scope,
                 exclusive,
             } => model.toggle_flag(flag, track_id, scope, exclusive),
+            Action::SetTracksVisible {
+                track_id,
+                scope,
+                visible,
+                exclusive,
+            } => model.set_tracks_visible(track_id, scope, visible, exclusive),
+            Action::SetAllTracksVisible(visible) => model.set_all_tracks_visible(visible),
             Action::SetTrackAb {
                 track_id,
                 scope,
