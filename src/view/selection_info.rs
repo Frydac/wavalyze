@@ -140,7 +140,7 @@ pub fn ui_selection_info_toolbar(
                     );
                 });
                 let zoom_button = ui
-                    .add_enabled(has_selection, egui::Button::new("🔍▭"))
+                    .add_enabled(has_selection, egui::Button::new("🔍"))
                     .on_hover_text("Zoom to selection");
                 if zoom_button.clicked() {
                     actions.push(Action::ZoomToSelection);

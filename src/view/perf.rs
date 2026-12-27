@@ -156,7 +156,7 @@ impl PerfCapture {
                         ui.colored_label(
                             ui.visuals().error_fg_color,
                             egui::RichText::new(format!(
-                                "● RECORDING — {} remaining",
+                                "⏺ RECORDING — {} remaining",
                                 self.remaining_text()
                             ))
                             .strong()
