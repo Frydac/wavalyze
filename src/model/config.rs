@@ -45,6 +45,8 @@ pub struct Config {
     pub colors: ColorPaletteSet,
     pub playback: crate::playback::PlaybackConfig,
     pub opening: OpeningConfig,
+    /// Spectrogram lanes: FFT size, window, dB range, frequency scale.
+    pub spectrogram: crate::audio::spectrogram::Settings,
 }
 
 /// What opening files does.
@@ -331,6 +333,7 @@ impl Default for Config {
             colors: ColorPaletteSet::default(),
             playback: crate::playback::PlaybackConfig::default(),
             opening: OpeningConfig::default(),
+            spectrogram: crate::audio::spectrogram::Settings::default(),
         }
     }
 }

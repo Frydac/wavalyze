@@ -4,6 +4,8 @@ use slotmap::new_key_type;
 
 #[path = "track/diff.rs"]
 pub mod diff;
+#[path = "track/spectrogram.rs"]
+pub mod spectrogram;
 #[path = "track/waveform.rs"]
 pub mod waveform;
 
@@ -16,6 +18,7 @@ use crate::{
     rect::Rect,
 };
 use diff::Diff;
+use spectrogram::Spectrogram;
 use waveform::Waveform;
 
 new_key_type! { pub struct TrackId; }
@@ -52,6 +55,9 @@ pub struct Track {
 
     /// The waveform lane.
     pub waveform: Waveform,
+
+    /// The spectrogram lane: its last image and the request being computed.
+    pub spectrogram: Spectrogram,
 
     /// Present for tracks created by a diff action. The track's buffer is the diff buffer; future
     /// diff render modes can use this metadata to draw/overlay the source buffers.
@@ -177,6 +183,7 @@ impl Track {
             buffer_id,
             sample_ix_offset: 0.0,
             waveform: Waveform::new(),
+            spectrogram: Spectrogram::default(),
             diff: None,
             sample_rate,
             use_file_offset: false,
@@ -213,6 +220,7 @@ impl Track {
     pub fn set_buffer_id(&mut self, buffer_id: BufferId) {
         self.buffer_id = buffer_id;
         self.waveform.clear_view();
+        self.spectrogram.clear();
     }
 
     pub fn sample_ix_offset(&self) -> f64 {

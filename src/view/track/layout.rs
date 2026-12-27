@@ -53,6 +53,10 @@ pub(super) struct TrackLayout {
     pub value_overview: Option<egui::Rect>,
     pub db_ruler: Option<egui::Rect>,
     pub amplitude_ruler: Option<egui::Rect>,
+    /// Beside the spectrogram lane: the Hz ruler in the right-most ruler slot, the color bar in
+    /// the value overview slot.
+    pub frequency_ruler: Option<egui::Rect>,
+    pub color_bar: Option<egui::Rect>,
     pub waveform_header: egui::Rect,
     /// The content below the header: all lanes.
     pub content_body: egui::Rect,
@@ -125,15 +129,23 @@ impl TrackLayout {
             .then(|| take_slot(sidebar_body, &mut ruler_cursor_x, VALUE_OVERVIEW_WIDTH))
             .flatten();
 
-        // Beside the waveform lane only: its value rulers and overview.
-        let beside_waveform = |slot: Option<egui::Rect>| {
-            let waveform = waveform_canvas?;
-            let slot = slot?;
+        let beside = |lane: Option<egui::Rect>, slot: Option<egui::Rect>| {
             Some(egui::Rect::from_x_y_ranges(
-                slot.x_range(),
-                waveform.y_range(),
+                slot?.x_range(),
+                lane?.y_range(),
             ))
         };
+        // Beside the spectrogram lane: its Hz ruler and color bar, clear of the track-height
+        // handle at the bottom.
+        let frequency_ruler = beside(spectrogram_canvas, amplitude_ruler.or(db_ruler));
+        let color_bar = beside(spectrogram_canvas, value_overview)
+            .map(|mut rect| {
+                rect.max.y = (rect.bottom() - RESIZE_HANDLE_HEIGHT).max(rect.top());
+                rect
+            })
+            .filter(|rect| rect.is_positive());
+        // Beside the waveform lane only: its value rulers and overview.
+        let beside_waveform = |slot: Option<egui::Rect>| beside(waveform_canvas, slot);
         let amplitude_ruler = beside_waveform(amplitude_ruler);
         let db_ruler = beside_waveform(db_ruler);
         let value_overview = beside_waveform(value_overview)
@@ -195,6 +207,8 @@ impl TrackLayout {
             value_overview,
             db_ruler,
             amplitude_ruler,
+            frequency_ruler,
+            color_bar,
             waveform_header,
             content_body,
             waveform_canvas,
@@ -615,6 +629,21 @@ mod tests {
         assert!(layout.value_overview.unwrap().bottom() <= divider.top());
         assert_eq!(layout.stats_viewport.bottom(), track.bottom());
         assert!(layout.y_zoom_controls.is_some());
+
+        // The Hz ruler takes the amplitude ruler's column, the color bar the overview's.
+        let frequency_ruler = layout.frequency_ruler.unwrap();
+        assert_eq!(frequency_ruler.y_range(), spectrogram.y_range());
+        assert_eq!(
+            frequency_ruler.x_range(),
+            layout.amplitude_ruler.unwrap().x_range()
+        );
+        let color_bar = layout.color_bar.unwrap();
+        assert_eq!(color_bar.top(), spectrogram.top());
+        assert!(color_bar.bottom() < track.bottom());
+        assert_eq!(
+            color_bar.x_range(),
+            layout.value_overview.unwrap().x_range()
+        );
     }
 
     #[test]
@@ -631,6 +660,12 @@ mod tests {
         assert!(layout.value_overview.is_none());
         assert!(layout.y_zoom_controls.is_none());
         assert_eq!(layout.stats_viewport, waveform.stats_viewport);
+        assert_eq!(
+            layout.frequency_ruler.unwrap().y_range(),
+            layout.content_body.y_range()
+        );
+        assert!(layout.color_bar.is_some());
+        assert!(waveform.frequency_ruler.is_none() && waveform.color_bar.is_none());
     }
 
     #[test]

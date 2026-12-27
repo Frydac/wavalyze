@@ -126,6 +126,8 @@ impl View {
         if self.model.drain_action_messages() {
             ctx.request_repaint();
         }
+        // Finished spectrogram images; the worker wakes the UI when one is done.
+        self.model.drain_spectrograms(ctx);
         self.model.playback.collect_garbage();
         crate::log::set_level(self.model.user_config.log_level);
         if let Some(wait) = self.model.save_config_if_due() {

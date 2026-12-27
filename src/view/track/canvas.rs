@@ -10,7 +10,7 @@ use crate::{
         config::ThemeColors,
         track::{Lane, TrackId},
     },
-    view::track::{hover, playhead, selection, waveform},
+    view::track::{hover, playhead, selection, spectrogram, waveform},
 };
 use anyhow::Result;
 
@@ -52,10 +52,16 @@ pub(super) fn ui_lane(
     if !rectangle_zoom_owns_pointer {
         handle_pan_drag(ui, model, track_id, lane, &response);
     }
-    super::block_grid::draw(ui, model, rect);
+    // The block grid goes under the waveform but over the (opaque) spectrogram image.
     match lane {
-        Lane::Waveform => waveform::ui_waveform(ui, model, track_id, rect, theme_colors)?,
-        Lane::Spectrogram => draw_spectrogram_placeholder(ui, rect),
+        Lane::Waveform => {
+            super::block_grid::draw(ui, model, rect);
+            waveform::ui_waveform(ui, model, track_id, rect, theme_colors)?;
+        }
+        Lane::Spectrogram => {
+            spectrogram::ui_spectrogram(ui, model, track_id, rect)?;
+            super::block_grid::draw(ui, model, rect);
+        }
     }
     hover::ui_hover(ui, model, track_id, lane, rect, theme_colors);
     selection::ui_selection(
@@ -82,20 +88,6 @@ pub(super) fn ui_lane(
     }
 
     Ok(())
-}
-
-/// Until the spectrogram is computed: a faint label in the empty lane.
-fn draw_spectrogram_placeholder(ui: &egui::Ui, rect: egui::Rect) {
-    if rect.height() < 12.0 {
-        return;
-    }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "Spectrogram",
-        egui::FontId::proportional(12.0),
-        ui.visuals().weak_text_color(),
-    );
 }
 
 fn handle_rectangle_zoom(

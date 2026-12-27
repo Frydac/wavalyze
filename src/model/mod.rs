@@ -22,6 +22,7 @@ mod playback;
 pub mod ruler;
 pub mod selection_info;
 pub mod shortcuts;
+pub mod spectrogram;
 pub mod stats;
 pub mod time_camera;
 pub mod track;
@@ -101,6 +102,8 @@ pub struct Model {
     /// The config as last saved, and when the next save is due, see
     /// [`Self::save_config_if_due`].
     config_saving: config_patch::ConfigSaving,
+    /// Renders spectrogram lane images in the background.
+    pub spectrograms: spectrogram::SpectrogramWorker,
 }
 
 impl Default for Model {
@@ -128,6 +131,7 @@ impl Default for Model {
             autoplay_jobs: None,
             last_open_batch: 0,
             config_saving: config_patch::ConfigSaving::new(Config::default()),
+            spectrograms: spectrogram::SpectrogramWorker::default(),
         }
     }
 }

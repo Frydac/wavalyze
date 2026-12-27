@@ -23,6 +23,7 @@ pub(crate) mod playhead;
 #[allow(dead_code)]
 pub(super) mod layout;
 mod selection;
+mod spectrogram;
 mod value_overview;
 mod waveform;
 
@@ -528,6 +529,30 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
         );
     }
     ui_rulers(ui, model, track_id, layout.db_ruler, layout.amplitude_ruler);
+
+    let settings = model.user_config.spectrogram;
+    if let Some(rect) = layout.frequency_ruler
+        && let Some(track) = model.tracks.get_track(track_id)
+    {
+        let ruler_ui = component_ui(
+            ui,
+            track_id,
+            "frequency_ruler",
+            rect,
+            egui::Layout::top_down(egui::Align::Min),
+        );
+        spectrogram::ui_frequency_ruler(&ruler_ui, rect, track.sample_rate, &settings);
+    }
+    if let Some(rect) = layout.color_bar {
+        let bar_ui = component_ui(
+            ui,
+            track_id,
+            "color_bar",
+            rect,
+            egui::Layout::top_down(egui::Align::Min),
+        );
+        spectrogram::ui_color_bar(&bar_ui, rect, &settings);
+    }
 }
 
 fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {
