@@ -4,7 +4,7 @@
 
 use crate::audio::{
     manager::BufferId,
-    spectrogram::{Request, Settings, colors},
+    spectrogram::{Band, FrequencyScale, Request, Settings, colors},
 };
 
 /// What a lane shows: a request on a buffer.
@@ -56,9 +56,31 @@ impl std::fmt::Debug for Shown {
 pub struct Spectrogram {
     shown: Option<Shown>,
     in_flight: Option<Key>,
+    /// The frequency zoom; `None`: all frequencies.
+    zoom: Option<Band>,
 }
 
 impl Spectrogram {
+    /// The frequencies the lane shows, on `scale` for a buffer with this Nyquist frequency.
+    pub fn band(&self, scale: FrequencyScale, nyquist: f64) -> Band {
+        let full = Band::full(scale, nyquist);
+        self.zoom.map_or(full, |band| band.fit(scale, full))
+    }
+
+    /// Show all frequencies.
+    pub(crate) fn reset_band(&mut self) {
+        self.zoom = None;
+    }
+
+    /// Show `band`; `None` or the full band: all frequencies.
+    pub(crate) fn set_band(&mut self, band: Option<Band>, full: Band) {
+        let tolerance = full.high * 1e-9;
+        let is_full = |band: &Band| {
+            (band.low - full.low).abs() <= tolerance && (band.high - full.high).abs() <= tolerance
+        };
+        self.zoom = band.filter(|band| !is_full(band));
+    }
+
     pub fn shown(&self) -> Option<&Shown> {
         self.shown.as_ref()
     }
@@ -114,7 +136,7 @@ mod tests {
     use super::{Key, Shown};
     use crate::audio::{
         manager::BufferId,
-        spectrogram::{Request, Settings},
+        spectrogram::{Band, FrequencyScale, Request, Settings},
     };
 
     #[test]
@@ -127,6 +149,7 @@ mod tests {
             height: rows,
             sample_rate: 48_000,
             settings: Settings::default(),
+            band: Band::full(FrequencyScale::Log, 24_000.0),
         };
         let texture = egui::Context::default().load_texture(
             "test",

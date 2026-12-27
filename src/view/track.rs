@@ -544,14 +544,22 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
             rect,
             egui::Layout::top_down(egui::Align::Min),
         );
+        let band = spectrogram::band_of(model, track);
+        let sample_rate = track.sample_rate;
         let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
         spectrogram::ui_frequency_ruler(
             &ruler_ui,
             rect,
-            track.sample_rate,
-            &settings,
-            hovered,
-            accent,
+            spectrogram::FrequencyRuler {
+                track_id,
+                sample_rate,
+                settings: &settings,
+                band,
+                hovered,
+                accent,
+                navigation: &model.user_config.navigation,
+                actions: &mut model.actions,
+            },
         );
     }
     if let Some(rect) = layout.color_bar {

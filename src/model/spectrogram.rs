@@ -5,7 +5,7 @@
 use std::sync::mpsc::{Receiver, Sender};
 
 use crate::{
-    audio::spectrogram::{Image, render},
+    audio::spectrogram::{Band, Image, render},
     model::{
         Model,
         track::{
@@ -55,7 +55,46 @@ impl SpectrogramWorker {
     }
 }
 
+/// A change of the frequencies a spectrogram lane shows. Positions are fractions of the
+/// lane's height from the top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BandChange {
+    /// By `factor` (below 1: in) about `center`, which stays where it is.
+    Zoom { factor: f64, center: f64 },
+    /// Move the content down by `by` (negative: up).
+    Pan { by: f64 },
+    /// Show what is between `top` and `bottom` now.
+    Part { top: f64, bottom: f64 },
+    /// All frequencies.
+    Reset,
+}
+
 impl Model {
+    /// Change the frequencies the spectrogram lane of `track_id` shows.
+    pub fn change_frequency_band(&mut self, track_id: TrackId, change: BandChange) {
+        let scale = self.user_config.spectrogram.frequency_scale;
+        let Some(track) = self.tracks.get_track_mut(track_id) else {
+            return;
+        };
+        let nyquist = track.sample_rate as f64 / 2.0;
+        let full = Band::full(scale, nyquist);
+        let band = track.spectrogram.band(scale, nyquist);
+        let changed = match change {
+            BandChange::Zoom { factor, center } => band.zoomed(scale, full, factor, center),
+            BandChange::Pan { by } => band.panned(scale, full, by),
+            BandChange::Part { top, bottom } => band.part(scale, full, top, bottom),
+            BandChange::Reset => full,
+        };
+        track.spectrogram.set_band(Some(changed), full);
+    }
+
+    /// Show all frequencies in every spectrogram lane.
+    pub fn reset_all_frequency_bands(&mut self) {
+        for track in self.tracks.tracks.values_mut() {
+            track.spectrogram.reset_band();
+        }
+    }
+
     /// The spectrogram lane of `track_id` wants to show `key`: start computing it, unless it is
     /// shown already or the lane's worker is busy (the view asks again next frame).
     pub fn want_spectrogram(&mut self, track_id: TrackId, key: Key) {
@@ -129,8 +168,9 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    use super::BandChange;
     use crate::{
-        audio::spectrogram::{Request, Settings},
+        audio::spectrogram::{Band, FrequencyScale, Request, Settings},
         model::{Model, test_support::write_test_wav, track::spectrogram::Key},
         wav,
     };
@@ -146,6 +186,7 @@ mod tests {
                 height: 8,
                 sample_rate: track.sample_rate,
                 settings: Settings::default(),
+                band: Band::full(FrequencyScale::Log, track.sample_rate as f64 / 2.0),
             },
         }
     }
@@ -228,5 +269,54 @@ mod tests {
         model.want_spectrogram(id, resized);
         assert_eq!(model.spectrograms.in_flight(), 1);
         drain_all(&mut model, &ctx);
+    }
+
+    #[test]
+    fn frequency_band_changes_and_resets_per_track() {
+        let mut model = Model::default();
+        let path = write_test_wav("frequency_band_changes", 2);
+        model.load_wav(&wav::ReadConfig::new(path)).unwrap();
+        let (a, b) = (model.tracks.tracks_order[0], model.tracks.tracks_order[1]);
+        let band = |model: &Model, id| {
+            let track = model.tracks.get_track(id).unwrap();
+            track
+                .spectrogram
+                .band(FrequencyScale::Log, track.sample_rate as f64 / 2.0)
+        };
+        let full = band(&model, a);
+
+        model.change_frequency_band(
+            a,
+            BandChange::Zoom {
+                factor: 0.5,
+                center: 0.5,
+            },
+        );
+        let zoomed = band(&model, a);
+        assert!(zoomed.low > full.low && zoomed.high < full.high);
+        assert_eq!(band(&model, b), full);
+
+        model.change_frequency_band(a, BandChange::Pan { by: 1.0 });
+        assert!((band(&model, a).high - full.high).abs() < 1e-6);
+
+        // Zoomed all the way out is no zoom at all.
+        model.change_frequency_band(
+            a,
+            BandChange::Zoom {
+                factor: 10.0,
+                center: 0.5,
+            },
+        );
+        assert!(model.tracks.get_track(a).unwrap().spectrogram == Default::default());
+
+        model.change_frequency_band(
+            a,
+            BandChange::Part {
+                top: 0.0,
+                bottom: 0.5,
+            },
+        );
+        model.change_frequency_band(a, BandChange::Reset);
+        assert_eq!(band(&model, a), full);
     }
 }

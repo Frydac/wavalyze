@@ -20,8 +20,8 @@ fn waveform_contains_pointer(waveform_rect: egui::Rect, pointer: egui::Pos2) -> 
     waveform_rect.contains(pointer)
 }
 
-/// The hover lines and wheel input of one lane; the wheel pans and zooms along y only in the
-/// waveform lane.
+/// The hover lines and wheel input of one lane; along y the wheel pans and zooms the values in
+/// the waveform lane and the frequencies in the spectrogram lane.
 pub fn ui_hover(
     ui: &mut egui::Ui,
     model: &mut Model,
@@ -98,8 +98,24 @@ pub fn ui_hover(
                     TrackScrollAction::PanX { nr_pixels } => {
                         model.actions.push(Action::PanX { nr_pixels });
                     }
-                    TrackScrollAction::PanY { .. } | TrackScrollAction::ZoomY { .. }
-                        if lane != Lane::Waveform => {}
+                    TrackScrollAction::PanY { nr_pixels } if lane == Lane::Spectrogram => {
+                        model.actions.push(Action::ChangeFrequencyBand {
+                            track_id,
+                            change: super::spectrogram::pan_change(nr_pixels, waveform_rect),
+                        });
+                    }
+                    TrackScrollAction::ZoomY {
+                        nr_pixels,
+                        center_y,
+                    } if lane == Lane::Spectrogram => {
+                        if let Some(change) =
+                            super::spectrogram::zoom_change(nr_pixels, center_y, waveform_rect)
+                        {
+                            model
+                                .actions
+                                .push(Action::ChangeFrequencyBand { track_id, change });
+                        }
+                    }
                     TrackScrollAction::PanY { nr_pixels } => {
                         model.actions.push(Action::PanY {
                             track_id,

@@ -98,24 +98,110 @@ impl FrequencyScale {
         }
     }
 
-    /// Frequency at `y`, the fraction of the height from the top (0: Nyquist, 1: the bottom).
-    pub fn hz_at(self, y: f64, nyquist: f64) -> f64 {
-        let low = self.min_hz(nyquist);
-        let up = 1.0 - y;
+    /// Position on the scale's axis, where equal distances are equally high on screen.
+    fn axis(self, hz: f64) -> f64 {
         match self {
-            FrequencyScale::Log => low * (nyquist / low).powf(up),
-            FrequencyScale::Linear => low + (nyquist - low) * up,
+            FrequencyScale::Log => hz.ln(),
+            FrequencyScale::Linear => hz,
         }
     }
 
+    fn hz_on_axis(self, axis: f64) -> f64 {
+        match self {
+            FrequencyScale::Log => axis.exp(),
+            FrequencyScale::Linear => axis,
+        }
+    }
+
+    /// Frequency at `y`, the fraction of the height from the top (0: `band.high`, 1:
+    /// `band.low`).
+    pub fn hz_at(self, y: f64, band: Band) -> f64 {
+        let (low, high) = (self.axis(band.low), self.axis(band.high));
+        self.hz_on_axis(high + (low - high) * y)
+    }
+
     /// Inverse of [`Self::hz_at`]: the fraction of the height from the top where `hz` sits.
-    pub fn y_of(self, hz: f64, nyquist: f64) -> f64 {
-        let low = self.min_hz(nyquist);
-        let up = match self {
-            FrequencyScale::Log => (hz / low).ln() / (nyquist / low).ln(),
-            FrequencyScale::Linear => (hz - low) / (nyquist - low),
-        };
-        1.0 - up
+    pub fn y_of(self, hz: f64, band: Band) -> f64 {
+        let (low, high) = (self.axis(band.low), self.axis(band.high));
+        (high - self.axis(hz)) / (high - low)
+    }
+}
+
+/// The frequencies a lane shows: `low` at the bottom edge, `high` at the top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band {
+    pub low: f64,
+    pub high: f64,
+}
+
+/// Narrowest band, as a part of the full band's height on the scale's axis.
+const MIN_BAND: f64 = 1e-4;
+
+impl Band {
+    /// All of it: the scale's lowest frequency to Nyquist.
+    pub fn full(scale: FrequencyScale, nyquist: f64) -> Self {
+        Self {
+            low: scale.min_hz(nyquist),
+            high: nyquist,
+        }
+    }
+
+    /// `self` kept inside `full`: no wider than it, no narrower than [`MIN_BAND`] of it, shifted
+    /// back inside when it sticks out.
+    pub fn fit(self, scale: FrequencyScale, full: Band) -> Self {
+        let (full_low, full_high) = (scale.axis(full.low), scale.axis(full.high));
+        let full_span = full_high - full_low;
+        // A low edge the scale can't place (0 Hz on Log) starts at the full band's.
+        let low = Some(scale.axis(self.low))
+            .filter(|low| low.is_finite())
+            .unwrap_or(full_low);
+        let high = scale.axis(self.high).max(low);
+        let valid = high.is_finite() && full_span > 0.0;
+        if !valid {
+            return full;
+        }
+        let span = (high - low).max(full_span * MIN_BAND);
+        if span >= full_span {
+            return full;
+        }
+        let center = (low + high) / 2.0;
+        // Shifted back inside; min then max, as rounding can make `full_high - span` the lower.
+        let low = (center - span / 2.0).min(full_high - span).max(full_low);
+        Self {
+            low: scale.hz_on_axis(low),
+            high: scale.hz_on_axis(low + span),
+        }
+    }
+
+    /// The part between `top` and `bottom`, fractions of the height from the top, fitted into
+    /// `full`.
+    pub fn part(self, scale: FrequencyScale, full: Band, top: f64, bottom: f64) -> Self {
+        let (top, bottom) = (top.min(bottom), top.max(bottom));
+        Self {
+            low: scale.hz_at(bottom, self),
+            high: scale.hz_at(top, self),
+        }
+        .fit(scale, full)
+    }
+
+    /// Zoomed by `factor` (below 1: in) about `center`, a fraction of the height from the top,
+    /// which stays where it is; fitted into `full`.
+    pub fn zoomed(self, scale: FrequencyScale, full: Band, factor: f64, center: f64) -> Self {
+        if factor <= 0.0 || !factor.is_finite() {
+            return self;
+        }
+        self.part(
+            scale,
+            full,
+            center - center * factor,
+            center + (1.0 - center) * factor,
+        )
+    }
+
+    /// Moved by `by` of the height: positive moves the content down, so higher frequencies
+    /// come in at the top; fitted into `full`.
+    pub fn panned(self, scale: FrequencyScale, full: Band, by: f64) -> Self {
+        self.part(scale, full, -by, 1.0 - by)
     }
 }
 
@@ -129,6 +215,8 @@ pub struct Request {
     pub height: usize,
     pub sample_rate: u32,
     pub settings: Settings,
+    /// The frequencies over the height.
+    pub band: Band,
 }
 
 /// A computed spectrogram: `columns` by `rows`, row-major from the top-left.
@@ -167,15 +255,15 @@ enum RowSource {
 }
 
 fn row_sources(request: &Request, nr_bins: usize, fft_size: usize) -> Vec<RowSource> {
-    let nyquist = request.sample_rate as f64 / 2.0;
+    let band = request.band;
     let bin_hz = request.sample_rate as f64 / fft_size as f64;
     let rows = request.height;
     let scale = request.settings.frequency_scale;
     let last_bin = nr_bins - 1;
     (0..rows)
         .map(|row| {
-            let top = scale.hz_at(row as f64 / rows as f64, nyquist) / bin_hz;
-            let bottom = scale.hz_at((row + 1) as f64 / rows as f64, nyquist) / bin_hz;
+            let top = scale.hz_at(row as f64 / rows as f64, band) / bin_hz;
+            let bottom = scale.hz_at((row + 1) as f64 / rows as f64, band) / bin_hz;
             let first = bottom.ceil();
             let last = top.floor();
             if first <= last {
@@ -184,7 +272,7 @@ fn row_sources(request: &Request, nr_bins: usize, fft_size: usize) -> Vec<RowSou
                     last: (last as usize).min(last_bin),
                 }
             } else {
-                let center = scale.hz_at((row as f64 + 0.5) / rows as f64, nyquist) / bin_hz;
+                let center = scale.hz_at((row as f64 + 0.5) / rows as f64, band) / bin_hz;
                 let bin = (center.floor() as usize).min(last_bin.saturating_sub(1));
                 Lerp {
                     bin,
@@ -265,6 +353,7 @@ mod tests {
                 frequency_scale: scale,
                 ..Settings::default()
             },
+            band: Band::full(scale, RATE as f64 / 2.0),
         }
     }
 
@@ -280,21 +369,110 @@ mod tests {
     fn frequency_scales_run_from_the_top_down_and_invert() {
         let nyquist = RATE as f64 / 2.0;
         for scale in [FrequencyScale::Log, FrequencyScale::Linear] {
-            assert!((scale.hz_at(0.0, nyquist) - nyquist).abs() < 1e-6);
-            assert!((scale.hz_at(1.0, nyquist) - scale.min_hz(nyquist)).abs() < 1e-6);
+            let full = Band::full(scale, nyquist);
+            assert!((scale.hz_at(0.0, full) - nyquist).abs() < 1e-6);
+            assert!((scale.hz_at(1.0, full) - scale.min_hz(nyquist)).abs() < 1e-6);
             for hz in [50.0, 1000.0, 15000.0] {
-                let y = scale.y_of(hz, nyquist);
-                assert!(
-                    (scale.hz_at(y, nyquist) - hz).abs() < 1e-6,
-                    "{scale:?} {hz}"
-                );
+                let y = scale.y_of(hz, full);
+                assert!((scale.hz_at(y, full) - hz).abs() < 1e-6, "{scale:?} {hz}");
             }
         }
         // Log: every octave equally high.
         let log = FrequencyScale::Log;
-        let octave = |hz: f64| log.y_of(hz, nyquist) - log.y_of(2.0 * hz, nyquist);
+        let full = Band::full(log, nyquist);
+        let octave = |hz: f64| log.y_of(hz, full) - log.y_of(2.0 * hz, full);
         assert!((octave(100.0) - octave(5000.0)).abs() < 1e-9);
         assert_eq!(log.min_hz(nyquist), LOG_MIN_HZ);
+    }
+
+    fn near(a: Band, low: f64, high: f64) -> bool {
+        (a.low - low).abs() < 1e-6 && (a.high - high).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_band_zooms_about_a_point_that_stays() {
+        let linear = FrequencyScale::Linear;
+        let full = Band::full(linear, 24_000.0);
+        // Halve about 3/4 down (6 kHz): 6 kHz stays 3/4 down.
+        let zoomed = full.zoomed(linear, full, 0.5, 0.75);
+        assert!(near(zoomed, 3_000.0, 15_000.0), "{zoomed:?}");
+        assert!((linear.y_of(6_000.0, zoomed) - 0.75).abs() < 1e-9);
+        // Log: the same in octaves. 20 Hz to 20480 Hz is 10 octaves; halve about the middle.
+        let log = FrequencyScale::Log;
+        let full = Band {
+            low: 20.0,
+            high: 20_480.0,
+        };
+        let zoomed = full.zoomed(log, full, 0.5, 0.5);
+        assert!(
+            near(zoomed, 113.137_084_989_847_6, 3_620.386_719_675_123),
+            "{zoomed:?}"
+        );
+        // Zooming out past the full band stops there.
+        assert_eq!(zoomed.zoomed(log, full, 100.0, 0.5), full);
+    }
+
+    #[test]
+    fn a_band_pans_within_the_full_band() {
+        let linear = FrequencyScale::Linear;
+        let full = Band::full(linear, 24_000.0);
+        let band = Band {
+            low: 1_000.0,
+            high: 2_000.0,
+        };
+        // Content down by a quarter: a quarter of the band higher.
+        assert!(near(band.panned(linear, full, 0.25), 1_250.0, 2_250.0));
+        // Not below the bottom: the band keeps its width.
+        assert!(near(band.panned(linear, full, -5.0), 0.0, 1_000.0));
+        assert!(near(band.panned(linear, full, 50.0), 23_000.0, 24_000.0));
+    }
+
+    #[test]
+    fn a_band_has_a_narrowest_width_and_a_part_takes_rows() {
+        let linear = FrequencyScale::Linear;
+        let full = Band::full(linear, 24_000.0);
+        let narrow = full.zoomed(linear, full, 1e-9, 0.5);
+        assert!((narrow.high - narrow.low - 24_000.0 * MIN_BAND).abs() < 1e-6);
+        // The rows from a quarter to half way down, top and bottom in any order.
+        assert!(near(full.part(linear, full, 0.5, 0.25), 12_000.0, 18_000.0));
+        // A band from another scale or rate is fitted: Log starts at 20 Hz.
+        let log = FrequencyScale::Log;
+        let fitted = Band {
+            low: 0.0,
+            high: 1_000.0,
+        }
+        .fit(log, Band::full(log, 24_000.0));
+        assert!(near(fitted, 20.0, 1_000.0), "{fitted:?}");
+    }
+
+    #[test]
+    fn rows_cover_the_band_only() {
+        let mut r = request(1e6, 100, 100, FrequencyScale::Linear);
+        r.band = Band {
+            low: 1_000.0,
+            high: 2_000.0,
+        };
+        // 10 Hz rows, bins 23.4 Hz apart: a row takes the one bin inside it, or lies between two.
+        let sources = row_sources(&r, 1025, 2048);
+        assert!(sources.iter().all(|s| match *s {
+            Max { first, last } => first == last,
+            Lerp { .. } => true,
+        }));
+        // The top row (1990 to 2000 Hz) holds bin 85, the bottom row (1000 to 1010 Hz) bin 43.
+        assert_eq!(
+            sources[0],
+            Max {
+                first: 85,
+                last: 85
+            }
+        );
+        assert_eq!(
+            sources[99],
+            Max {
+                first: 43,
+                last: 43
+            }
+        );
     }
 
     #[test]
@@ -336,9 +514,8 @@ mod tests {
                 .map(|row| (row, image.db[row * image.columns + column]))
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .unwrap();
-            let nyquist = RATE as f64 / 2.0;
-            let top = scale.hz_at(row as f64 / 200.0, nyquist);
-            let bottom = scale.hz_at((row + 1) as f64 / 200.0, nyquist);
+            let top = scale.hz_at(row as f64 / 200.0, r.band);
+            let bottom = scale.hz_at((row + 1) as f64 / 200.0, r.band);
             // Within the row, give or take the peak's half width (one bin with Hann, 23 Hz).
             assert!(
                 bottom - 24.0 <= 1000.0 && 1000.0 <= top + 24.0,

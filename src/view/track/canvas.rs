@@ -1,13 +1,13 @@
 //! One lane of a track (waveform or spectrogram): its background, the interactions along the
 //! time axis (play cursor, selection, pan, zoom), and the overlays drawn over every lane (block
-//! grid, hover line, selection, loop region, play cursor and playhead). Interactions along y
-//! (value pan and zoom) only exist in the waveform lane, until the spectrogram gets a frequency
-//! zoom.
+//! grid, hover line, selection, loop region, play cursor and playhead). Along y, pan and zoom
+//! move the values in the waveform lane and the frequencies in the spectrogram lane.
 
 use crate::{
     model::{
         Action, Model,
         config::ThemeColors,
+        spectrogram::BandChange,
         track::{Lane, TrackId},
     },
     view::track::{hover, playhead, selection, spectrogram, waveform},
@@ -140,7 +140,6 @@ fn handle_rectangle_zoom(
     state.dragged |= response.dragged_by(egui::PointerButton::Primary);
     state.cancelled |= secondary_pressed;
 
-    let zoom_y = lane == Lane::Waveform;
     if primary_released || !primary_down {
         ui.data_mut(|data| {
             data.remove_temp::<RectangleZoomState>(state_id);
@@ -149,7 +148,7 @@ fn handle_rectangle_zoom(
             && state.dragged
             && !state.cancelled
             && let Some(actions) =
-                rectangle_zoom_actions(track_id, canvas, state.origin, state.current, zoom_y)
+                rectangle_zoom_actions(track_id, lane, canvas, state.origin, state.current)
         {
             model.actions.extend(actions);
         }
@@ -157,44 +156,42 @@ fn handle_rectangle_zoom(
     }
 
     ui.data_mut(|data| data.insert_temp(state_id, state));
-    let zoom_rect = (state.dragged && !state.cancelled).then(|| {
-        let rect = egui::Rect::from_two_pos(state.origin, state.current);
-        if zoom_y {
-            rect
-        } else {
-            // Along x only: the band over the whole lane height.
-            egui::Rect::from_x_y_ranges(rect.x_range(), canvas.y_range())
-        }
-    });
+    let zoom_rect = (state.dragged && !state.cancelled)
+        .then(|| egui::Rect::from_two_pos(state.origin, state.current));
     (true, zoom_rect)
 }
 
-/// The zoom of a Ctrl+drag rectangle: along x, and along y when `zoom_y`.
+/// The zoom of a Ctrl+drag rectangle: along x, and along the lane's y (values or frequencies).
 fn rectangle_zoom_actions(
     track_id: TrackId,
+    lane: Lane,
     canvas: egui::Rect,
     origin: egui::Pos2,
     current: egui::Pos2,
-    zoom_y: bool,
 ) -> Option<Vec<Action>> {
     let zoom_rect = egui::Rect::from_two_pos(origin, current);
     let zoom_x = Action::ZoomX {
         nr_pixels: zoom_rect.width() - canvas.width(),
         center_x: zoom_rect.center().x,
     };
-    if !zoom_y {
-        return (zoom_rect.width() > 0.0).then(|| vec![zoom_x]);
-    }
-    zoom_rect.is_positive().then(|| {
-        vec![
-            zoom_x,
-            Action::ZoomY {
+    let zoom_y = match lane {
+        Lane::Waveform => Action::ZoomY {
+            track_id,
+            nr_pixels: zoom_rect.height() - canvas.height(),
+            center_y: zoom_rect.center().y,
+        },
+        Lane::Spectrogram => {
+            let fraction = |y: f32| ((y - canvas.top()) / canvas.height()) as f64;
+            Action::ChangeFrequencyBand {
                 track_id,
-                nr_pixels: zoom_rect.height() - canvas.height(),
-                center_y: zoom_rect.center().y,
-            },
-        ]
-    })
+                change: BandChange::Part {
+                    top: fraction(zoom_rect.top()),
+                    bottom: fraction(zoom_rect.bottom()),
+                },
+            }
+        }
+    };
+    zoom_rect.is_positive().then(|| vec![zoom_x, zoom_y])
 }
 
 fn handle_pan_drag(
@@ -208,17 +205,23 @@ fn handle_pan_drag(
         return;
     }
     let (delta, modifiers) = ui.input(|i| (i.pointer.delta(), i.modifiers));
-    let pan_y = lane == Lane::Waveform && (modifiers.ctrl || modifiers.shift);
-    let pan_x = !(lane == Lane::Waveform && modifiers.shift && !modifiers.ctrl);
+    let pan_y = modifiers.ctrl || modifiers.shift;
+    let pan_x = !modifiers.shift || modifiers.ctrl;
     if pan_x {
         model.actions.push(Action::PanX {
             nr_pixels: -delta.x,
         });
     }
     if pan_y {
-        model.actions.push(Action::PanY {
-            track_id,
-            nr_pixels: delta.y,
+        model.actions.push(match lane {
+            Lane::Waveform => Action::PanY {
+                track_id,
+                nr_pixels: delta.y,
+            },
+            Lane::Spectrogram => Action::ChangeFrequencyBand {
+                track_id,
+                change: spectrogram::pan_change(delta.y, response.rect),
+            },
         });
     }
 }
@@ -226,7 +229,11 @@ fn handle_pan_drag(
 #[cfg(test)]
 mod tests {
     use super::rectangle_zoom_actions;
-    use crate::model::{Action, track::TrackId};
+    use crate::model::{
+        Action,
+        spectrogram::BandChange,
+        track::{Lane, TrackId},
+    };
 
     #[test]
     fn rectangle_zoom_actions_normalize_reverse_drag_geometry() {
@@ -234,10 +241,10 @@ mod tests {
         let track_id = TrackId::default();
         let actions = rectangle_zoom_actions(
             track_id,
+            Lane::Waveform,
             canvas,
             egui::pos2(800.0, 400.0),
             egui::pos2(600.0, 200.0),
-            true,
         )
         .unwrap();
 
@@ -270,39 +277,45 @@ mod tests {
         assert!(
             rectangle_zoom_actions(
                 track_id,
+                Lane::Waveform,
                 canvas,
                 egui::pos2(100.0, 100.0),
                 egui::pos2(100.0, 200.0),
-                true,
             )
             .is_none()
         );
         assert!(
             rectangle_zoom_actions(
                 track_id,
+                Lane::Spectrogram,
                 canvas,
                 egui::pos2(100.0, 100.0),
                 egui::pos2(200.0, 100.0),
-                true,
             )
             .is_none()
         );
     }
 
     #[test]
-    fn rectangle_zoom_in_the_spectrogram_lane_is_along_x_only() {
-        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 600.0));
+    fn rectangle_zoom_in_the_spectrogram_lane_takes_its_frequencies() {
+        let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(1000.0, 600.0));
         let actions = rectangle_zoom_actions(
             TrackId::default(),
+            Lane::Spectrogram,
             canvas,
-            egui::pos2(100.0, 100.0),
-            egui::pos2(300.0, 100.0),
-            false,
+            egui::pos2(100.0, 400.0),
+            egui::pos2(300.0, 250.0),
         )
         .unwrap();
         assert!(matches!(
             actions.as_slice(),
-            [Action::ZoomX { nr_pixels, center_x }] if *nr_pixels == -800.0 && *center_x == 200.0
+            [
+                Action::ZoomX { nr_pixels, center_x },
+                Action::ChangeFrequencyBand {
+                    change: BandChange::Part { top, bottom },
+                    ..
+                },
+            ] if *nr_pixels == -800.0 && *center_x == 200.0 && *top == 0.25 && *bottom == 0.5
         ));
     }
 }

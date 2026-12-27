@@ -612,8 +612,8 @@ impl View {
             if ui
                 .button("reset all y")
                 .on_hover_text(format!(
-                    "Reset the sample value range of all tracks to full scale, and the value \
-                     skew to 0{}",
+                    "Reset the sample value range of all tracks to full scale, the value skew \
+                     to 0, and the spectrograms to all frequencies{}",
                     keys(ShortcutAction::RecenterYAll)
                 ))
                 .clicked()

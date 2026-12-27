@@ -280,6 +280,11 @@ pub enum Action {
         split: f32,
         all_tracks: bool,
     },
+    /// Change the frequencies a track's spectrogram lane shows.
+    ChangeFrequencyBand {
+        track_id: TrackId,
+        change: crate::model::spectrogram::BandChange,
+    },
     /// Set the trim (dB) of the tracks `scope` reaches from a track.
     SetTrackGain {
         track_id: TrackId,
@@ -594,6 +599,9 @@ impl Action {
             } => {
                 model.set_track_lane_split(track_id, split, all_tracks);
             }
+            Action::ChangeFrequencyBand { track_id, change } => {
+                model.change_frequency_band(track_id, change);
+            }
             Action::SetAb(side) => model.set_ab(side),
             Action::ToggleAb => model.toggle_ab(),
             Action::TogglePlayback => {
@@ -816,6 +824,7 @@ impl Action {
             Action::RecenterYAll => {
                 model.tracks.recenter_all_value_ranges()?;
                 model.user_config.value_display_scale.skew_factor = 0.0;
+                model.reset_all_frequency_bands();
             }
             Action::ZoomY {
                 track_id,
@@ -966,6 +975,7 @@ impl Action {
             | Action::SetTrackSampleIxOffset { .. }
             | Action::SetTrackHeight { .. }
             | Action::SetTrackLaneSplit { .. }
+            | Action::ChangeFrequencyBand { .. }
             | Action::SetTracksHeight { .. } => {}
             // Avoid formatting payloads containing complete files or decoded audio buffers.
             Action::OpenFilesBytes(configs) => tracing::debug!(
