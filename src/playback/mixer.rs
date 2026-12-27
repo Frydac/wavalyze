@@ -24,7 +24,7 @@ pub struct OutputGain {
 pub struct Source {
     pub buffer: Arc<BufferE>,
     /// Buffer index `n + offset` plays at position `n` of the buffer's own rate, as
-    /// `track::Single::sample_ix_offset`.
+    /// `Track::sample_ix_offset`.
     pub offset: Ix,
     /// Output channels and gains, from the bound wires of this track.
     pub outputs: Vec<OutputGain>,

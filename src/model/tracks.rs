@@ -166,7 +166,7 @@ impl Tracks {
             let track_id =
                 self.add_track_to_end(channel.buffer_id, file.sample_rate, track_config)?;
             if let Some(track) = self.tracks.get_mut(track_id) {
-                track.single.sample_ix_offset = file.sample_ix_offset as f64;
+                track.set_sample_ix_offset(file.sample_ix_offset as f64);
                 track.use_file_offset = true;
             }
         }
@@ -183,7 +183,7 @@ impl Tracks {
     pub fn find_track(&self, buffer_id: BufferId) -> Option<(TrackId, &Track)> {
         self.tracks
             .iter()
-            .find(|(_, track)| track.single.buffer_id == buffer_id)
+            .find(|(_, track)| track.buffer_id() == buffer_id)
     }
 
     pub fn get_track(&self, track_id: TrackId) -> Option<&Track> {
@@ -238,12 +238,12 @@ impl Tracks {
             .get_mut(track_id)
             .ok_or_else(|| anyhow::anyhow!("Track {:?} not found", track_id))?;
         let mut rect = track
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
         if rect.val_rng().is_some() {
             rect.set_val_rng(range);
-            track.single.set_sample_rect(rect);
+            track.waveform.set_sample_rect(rect);
         }
         Ok(())
     }
@@ -263,8 +263,8 @@ impl Tracks {
             .screen_rect
             .ok_or_else(|| anyhow::anyhow!("screen_rect is missing"))?;
         let sample_rect = track
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
         let Some(val_rng) = sample_rect.val_rng() else {
             return Ok(());
@@ -278,7 +278,7 @@ impl Tracks {
         );
         let mut sample_rect = sample_rect;
         sample_rect.set_val_rng(shifted);
-        track.single.set_sample_rect(sample_rect);
+        track.waveform.set_sample_rect(sample_rect);
         Ok(())
     }
 
@@ -295,7 +295,7 @@ impl Tracks {
             .tracks
             .get(track_id)
             .ok_or_else(|| anyhow::anyhow!("Track {:?} not found", track_id))?;
-        let buffer_len = i64::try_from(audio.get_buffer(track.single.buffer_id)?.nr_samples())
+        let buffer_len = i64::try_from(audio.get_buffer(track.buffer_id())?.nr_samples())
             .map_err(|_| anyhow::anyhow!("Buffer is too large to address with sample indices"))?;
 
         let global_range = match self.selection_info {
@@ -316,15 +316,15 @@ impl Tracks {
             }
             _ => {
                 let sample_rect = track
-                    .single
-                    .sample_rect_raw()
+                    .waveform
+                    .sample_rect()
                     .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
                 sample_rect.ix_rng()
             }
         };
 
-        let local_start = global_range.start + track.single.sample_ix_offset;
-        let local_end = global_range.end + track.single.sample_ix_offset;
+        let local_start = global_range.start + track.sample_ix_offset();
+        let local_end = global_range.end + track.sample_ix_offset();
         if !local_start.is_finite() || !local_end.is_finite() || local_end <= local_start {
             return Ok(None);
         }
@@ -355,7 +355,7 @@ impl Tracks {
         let Some(track) = self.tracks.get_mut(track_id) else {
             return false;
         };
-        if track.single.buffer_id != expected_buffer_id {
+        if track.buffer_id() != expected_buffer_id {
             return false;
         }
         let Some(peak) = peak_norm
@@ -364,7 +364,7 @@ impl Tracks {
         else {
             return false;
         };
-        let Some(mut sample_rect) = track.single.sample_rect_raw() else {
+        let Some(mut sample_rect) = track.waveform.sample_rect() else {
             return false;
         };
 
@@ -380,7 +380,7 @@ impl Tracks {
             min: -extent,
             max: extent,
         });
-        track.single.set_sample_rect(sample_rect);
+        track.waveform.set_sample_rect(sample_rect);
         true
     }
 
@@ -391,8 +391,8 @@ impl Tracks {
             .get_mut(track_id)
             .ok_or_else(|| anyhow::anyhow!("Track {:?} not found", track_id))?;
         let mut sample_rect = track
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
         let Some(val_rng) = sample_rect.val_rng() else {
             return Ok(());
@@ -402,7 +402,7 @@ impl Tracks {
             min: -1.0,
             max: 1.0,
         });
-        track.single.set_sample_rect(sample_rect);
+        track.waveform.set_sample_rect(sample_rect);
         Ok(())
     }
 
@@ -434,8 +434,8 @@ impl Tracks {
             .screen_rect
             .ok_or_else(|| anyhow::anyhow!("screen_rect is missing"))?;
         let mut sample_rect = track
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
         let Some(val_rng) = sample_rect.val_rng() else {
             return Ok(());
@@ -451,7 +451,7 @@ impl Tracks {
             return Ok(());
         }
         sample_rect.set_val_rng(zoomed);
-        track.single.set_sample_rect(sample_rect);
+        track.waveform.set_sample_rect(sample_rect);
         Ok(())
     }
 
@@ -468,7 +468,7 @@ impl Tracks {
                 start: time_camera::time_to_sample_ix(time_range.start, track.sample_rate),
                 end: time_camera::time_to_sample_ix(time_range.end, track.sample_rate),
             };
-            track.single.set_ix_range(ix_range, audio)?;
+            track.set_ix_range(ix_range, audio)?;
         }
 
         Ok(())
@@ -486,8 +486,8 @@ impl Tracks {
                 continue;
             }
             let width = track
-                .single
-                .sample_rect_raw()
+                .waveform
+                .sample_rect()
                 .map(|r| r.width() as u64)
                 .unwrap_or_default();
             if best.is_none_or(|(_, w)| w < width) {
@@ -522,11 +522,11 @@ impl Tracks {
             if !track.visible {
                 continue;
             }
-            let buffer_id = track.single.buffer_id;
+            let buffer_id = track.buffer_id();
             let buffer = audio.get_buffer(buffer_id).ok()?;
             let nr_samples = buffer.nr_samples() as u64;
-            let start_sample_ix = -track.single.sample_ix_offset;
-            let end_sample_ix = nr_samples as f64 - track.single.sample_ix_offset;
+            let start_sample_ix = -track.sample_ix_offset();
+            let end_sample_ix = nr_samples as f64 - track.sample_ix_offset();
             let start_s = time_camera::sample_ix_to_time(start_sample_ix, track.sample_rate);
             let end_s = time_camera::sample_ix_to_time(end_sample_ix, track.sample_rate);
             match bounds {
@@ -806,7 +806,7 @@ mod tests {
         tracks
             .get_track_mut(track_id)
             .unwrap()
-            .single
+            .waveform
             .set_sample_rect(sample_rect);
         track_id
     }
@@ -839,9 +839,9 @@ mod tests {
         let track = tracks.get_track_mut(track_id).unwrap();
         track.set_screen_rect(Rect::new(0.0, 0.0, 100.0, 100.0));
         let mut sample_rect =
-            audio::SampleRect::from_buffere(audio.get_buffer(track.single.buffer_id).unwrap());
+            audio::SampleRect::from_buffere(audio.get_buffer(track.buffer_id()).unwrap());
         sample_rect.set_val_rng(val_rng);
-        track.single.set_sample_rect(sample_rect);
+        track.waveform.set_sample_rect(sample_rect);
         track_id
     }
 
@@ -860,8 +860,7 @@ mod tests {
         tracks
             .get_track_mut(track_id)
             .unwrap()
-            .single
-            .sample_ix_offset = 7.0;
+            .set_sample_ix_offset(7.0);
         let original = tracks.get_track(track_id).unwrap().clone();
         let range = audio::sample::ValRange {
             min: 1.25,
@@ -869,11 +868,11 @@ mod tests {
         };
         tracks.set_track_value_range(track_id, range).unwrap();
         let track = tracks.get_track(track_id).unwrap();
-        let mut expected_rect = original.single.sample_rect_raw().unwrap();
+        let mut expected_rect = original.waveform.sample_rect().unwrap();
         expected_rect.set_val_rng(range);
-        assert_eq!(track.single.sample_rect_raw(), Some(expected_rect));
-        assert_eq!(track.single.sample_ix_offset, 7.0);
-        assert_eq!(track.single.buffer_id, original.single.buffer_id);
+        assert_eq!(track.waveform.sample_rect(), Some(expected_rect));
+        assert_eq!(track.sample_ix_offset(), 7.0);
+        assert_eq!(track.buffer_id(), original.buffer_id());
         assert_eq!(track.screen_rect, original.screen_rect);
         let before_invalid = track.clone();
         for (min, max) in [
@@ -951,8 +950,7 @@ mod tests {
         tracks
             .get_track_mut(target)
             .unwrap()
-            .single
-            .sample_ix_offset = 5.0;
+            .set_sample_ix_offset(5.0);
         tracks.selection_info = SelectionInfoE::IsSelected(SelectionInfo {
             ix_rng: (10..20).into(),
             screen_x_start: 0.0,
@@ -1020,14 +1018,14 @@ mod tests {
         let mut sample_rect = tracks
             .get_track(target)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap();
         sample_rect.set_ix_rng((12.0..12.0).into());
         tracks
             .get_track_mut(target)
             .unwrap()
-            .single
+            .waveform
             .set_sample_rect(sample_rect);
         assert_eq!(
             tracks.auto_fit_local_ix_range(target, &audio).unwrap(),
@@ -1043,7 +1041,7 @@ mod tests {
     ) {
         let track = tracks.get_track(track_id).unwrap();
         let screen_rect = track.screen_rect.unwrap();
-        let val_range = track.single.sample_rect_raw().unwrap().val_rng().unwrap();
+        let val_range = track.waveform.sample_rect().unwrap().val_rng().unwrap();
         let peak_y = crate::model::ruler::sample_value_to_screen_y(
             peak,
             val_range,
@@ -1069,7 +1067,7 @@ mod tests {
                 max: 1.0,
             },
         );
-        let buffer_id = tracks.get_track(track_id).unwrap().single.buffer_id;
+        let buffer_id = tracks.get_track(track_id).unwrap().buffer_id();
 
         assert!(tracks.apply_auto_fit_peak(
             track_id,
@@ -1081,8 +1079,8 @@ mod tests {
         let val_range = tracks
             .get_track(track_id)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap()
             .val_rng()
             .unwrap();
@@ -1102,7 +1100,7 @@ mod tests {
                 max: 1.0,
             },
         );
-        let buffer_id = tracks.get_track(track_id).unwrap().single.buffer_id;
+        let buffer_id = tracks.get_track(track_id).unwrap().buffer_id();
         let display_scale = ValueDisplayScale { skew_factor: 1.0 };
 
         assert!(tracks.apply_auto_fit_peak(track_id, buffer_id, Some(0.5), display_scale));
@@ -1121,7 +1119,7 @@ mod tests {
                 max: 1.0,
             },
         );
-        let buffer_id = tracks.get_track(track_id).unwrap().single.buffer_id;
+        let buffer_id = tracks.get_track(track_id).unwrap().buffer_id();
 
         assert!(tracks.apply_auto_fit_peak(
             track_id,
@@ -1132,8 +1130,8 @@ mod tests {
         let val_range = tracks
             .get_track(track_id)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap()
             .val_rng()
             .unwrap();
@@ -1154,7 +1152,7 @@ mod tests {
             },
         );
         let stale_buffer_id = insert_buffer(&mut audio, 64);
-        let original_rect = tracks.get_track(track_id).unwrap().single.sample_rect_raw();
+        let original_rect = tracks.get_track(track_id).unwrap().waveform.sample_rect();
 
         assert!(!tracks.apply_auto_fit_peak(
             track_id,
@@ -1163,7 +1161,7 @@ mod tests {
             ValueDisplayScale::default(),
         ));
         assert_eq!(
-            tracks.get_track(track_id).unwrap().single.sample_rect_raw(),
+            tracks.get_track(track_id).unwrap().waveform.sample_rect(),
             original_rect
         );
 
@@ -1188,8 +1186,8 @@ mod tests {
                 max: 1.0,
             },
         );
-        let buffer_id = tracks.get_track(track_id).unwrap().single.buffer_id;
-        let original_rect = tracks.get_track(track_id).unwrap().single.sample_rect_raw();
+        let buffer_id = tracks.get_track(track_id).unwrap().buffer_id();
+        let original_rect = tracks.get_track(track_id).unwrap().waveform.sample_rect();
 
         for peak in [None, Some(0.0), Some(f64::NAN), Some(f64::INFINITY)] {
             assert!(!tracks.apply_auto_fit_peak(
@@ -1199,7 +1197,7 @@ mod tests {
                 ValueDisplayScale::default(),
             ));
             assert_eq!(
-                tracks.get_track(track_id).unwrap().single.sample_rect_raw(),
+                tracks.get_track(track_id).unwrap().waveform.sample_rect(),
                 original_rect
             );
         }
@@ -1524,11 +1522,11 @@ mod tests {
         let hidden_track = tracks.get_track(long_hidden).unwrap();
         assert_eq!(tracks.ix_range().unwrap().end, 64.0);
         assert_eq!(
-            visible_track.single.sample_rect_raw().unwrap().ix_rng().end,
+            visible_track.waveform.sample_rect().unwrap().ix_rng().end,
             64.0
         );
         assert_eq!(
-            hidden_track.single.sample_rect_raw().unwrap().ix_rng().end,
+            hidden_track.waveform.sample_rect().unwrap().ix_rng().end,
             64.0
         );
     }
@@ -1553,8 +1551,8 @@ mod tests {
         let val_rng = tracks
             .get_track(track_id)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap()
             .val_rng
             .unwrap();
@@ -1582,8 +1580,8 @@ mod tests {
         let val_rng = tracks
             .get_track(track_id)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap()
             .val_rng
             .unwrap();
@@ -1612,8 +1610,8 @@ mod tests {
         let val_rng = tracks
             .get_track(track_id)
             .unwrap()
-            .single
-            .sample_rect_raw()
+            .waveform
+            .sample_rect()
             .unwrap()
             .val_rng
             .unwrap();

@@ -148,11 +148,10 @@ fn set_selection_to_whole_track(model: &mut Model, track_id: TrackId) {
     let Some(track) = model.tracks.get_track(track_id) else {
         return;
     };
-    let Ok(buffer) = model.audio.get_buffer(track.single.buffer_id) else {
+    let Ok(buffer) = model.audio.get_buffer(track.buffer_id()) else {
         return;
     };
-    let Some(ix_rng) =
-        whole_track_selection_range(buffer.nr_samples(), track.single.sample_ix_offset)
+    let Some(ix_rng) = whole_track_selection_range(buffer.nr_samples(), track.sample_ix_offset())
     else {
         return;
     };

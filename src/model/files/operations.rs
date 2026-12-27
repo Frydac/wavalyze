@@ -20,7 +20,7 @@ impl Model {
         track_id: TrackId,
     ) -> Option<(&wav::file::File, &wav::file::Channel)> {
         let track = self.tracks.get_track(track_id)?;
-        self.files.channel_for_buffer(track.single.buffer_id)
+        self.files.channel_for_buffer(track.buffer_id())
     }
 
     pub fn find_track_id_for_buffer(&self, buffer_id: audio::BufferId) -> Option<TrackId> {
@@ -109,9 +109,8 @@ impl Model {
             let Some(track) = self.tracks.get_track_mut(track_id) else {
                 continue;
             };
-            if track.use_file_offset && track.single.sample_ix_offset != sample_ix_offset as f64 {
-                track.single.sample_ix_offset = sample_ix_offset as f64;
-                track.single.mark_dirty();
+            if track.use_file_offset {
+                track.set_sample_ix_offset(sample_ix_offset as f64);
             }
         }
         true
@@ -132,10 +131,8 @@ impl Model {
         track.use_file_offset = use_file_offset;
         if let Some(file_offset) = file_offset
             && use_file_offset
-            && track.single.sample_ix_offset != file_offset
         {
-            track.single.sample_ix_offset = file_offset;
-            track.single.mark_dirty();
+            track.set_sample_ix_offset(file_offset);
         }
         true
     }
@@ -148,10 +145,7 @@ impl Model {
         if track.use_file_offset {
             return false;
         }
-        if track.single.sample_ix_offset != sample_ix_offset {
-            track.single.sample_ix_offset = sample_ix_offset;
-            track.single.mark_dirty();
-        }
+        track.set_sample_ix_offset(sample_ix_offset);
         true
     }
 
@@ -198,7 +192,7 @@ impl Model {
             self.tracks
                 .insert_track(buffer_id, sample_rate, insert_ix, &self.user_config.track)?;
         if let Some(track) = self.tracks.get_track_mut(track_id) {
-            track.single.sample_ix_offset = file_offset as f64;
+            track.set_sample_ix_offset(file_offset as f64);
             track.use_file_offset = true;
         }
         self.tracks.set_track_height(
@@ -301,9 +295,9 @@ mod tests {
         let custom = model.tracks.get_track(track_ids[0]).unwrap();
         let inherited = model.tracks.get_track(track_ids[1]).unwrap();
         assert!(!custom.use_file_offset);
-        assert_eq!(custom.single.sample_ix_offset, 12.5);
+        assert_eq!(custom.sample_ix_offset(), 12.5);
         assert!(inherited.use_file_offset);
-        assert_eq!(inherited.single.sample_ix_offset, 9.0);
+        assert_eq!(inherited.sample_ix_offset(), 9.0);
     }
 
     #[test]
@@ -321,28 +315,18 @@ mod tests {
 
         assert!(model.set_track_use_file_offset(track_id, false));
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             3.0
         );
         assert!(model.set_file_sample_ix_offset(file_id, 7));
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             3.0
         );
         assert!(model.set_track_use_file_offset(track_id, true));
         let track = model.tracks.get_track(track_id).unwrap();
         assert!(track.use_file_offset);
-        assert_eq!(track.single.sample_ix_offset, 7.0);
+        assert_eq!(track.sample_ix_offset(), 7.0);
     }
 
     #[test]
@@ -359,12 +343,7 @@ mod tests {
 
         assert!(!model.set_track_sample_ix_offset(track_id, 5.0));
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             0.0
         );
     }
@@ -411,7 +390,7 @@ mod tests {
         let restored_track = model.tracks.get_track(restored_track_id).unwrap();
 
         assert!(restored_track.use_file_offset);
-        assert_eq!(restored_track.single.sample_ix_offset, 11.0);
+        assert_eq!(restored_track.sample_ix_offset(), 11.0);
         assert_eq!(model.tracks.tracks_order.len(), 2);
         assert_eq!(model.tracks.tracks_order[0], restored_track_id);
         assert!(model.tracks.get_track(restored_track_id).unwrap().visible);
@@ -472,7 +451,7 @@ mod tests {
             .tracks
             .tracks_order
             .iter()
-            .map(|track_id| model.tracks.get_track(*track_id).unwrap().single.buffer_id)
+            .map(|track_id| model.tracks.get_track(*track_id).unwrap().buffer_id())
             .collect();
         assert_eq!(
             ordered_buffers,

@@ -110,7 +110,7 @@ fn diff_groups_selected_tracks_closes_unpaired_and_preserves_buffers_settings_an
     let saved = model.tracks.get_track_mut(b1).unwrap();
     saved.visible = false;
     saved.height = 171.0;
-    saved.single.sample_ix_offset = 6.0;
+    saved.set_sample_ix_offset(6.0);
     saved.use_file_offset = false;
     model.tracks.track_selection.apply(
         b1,
@@ -136,7 +136,7 @@ fn diff_groups_selected_tracks_closes_unpaired_and_preserves_buffers_settings_an
         assert_eq!(diff.buffer_id_a, model.files[a].channels[&2].buffer_id);
         assert_eq!(
             diff.buffer_id_b,
-            model.tracks.get_track(source_b).unwrap().single.buffer_id
+            model.tracks.get_track(source_b).unwrap().buffer_id()
         );
     }
     assert_eq!(model.files.len(), 3);
@@ -159,7 +159,7 @@ fn diff_groups_selected_tracks_closes_unpaired_and_preserves_buffers_settings_an
     let saved = model.tracks.get_track(b1).unwrap();
     assert!(!saved.visible);
     assert_eq!(saved.height, 171.0);
-    assert_eq!(saved.single.sample_ix_offset, 6.0);
+    assert_eq!(saved.sample_ix_offset(), 6.0);
     assert!(!saved.use_file_offset);
     assert!(model.tracks.track_selection.is_selected(b1));
 }

@@ -10,14 +10,14 @@ use crate::{
 };
 use anyhow::Result;
 
-/// Represents a time domain view on an audio buffer
+/// The waveform lane of a track: a time-domain view on the track's buffer. The buffer and the
+/// sample offset belong to the track (see [`super::Track`]), which passes them in.
 #[derive(Debug, PartialEq, Clone)]
-pub struct Single {
+pub struct Waveform {
     screen_rect: Option<Rect>,
 
-    pub buffer_id: BufferId,
-
-    /// Rectangular view over the buffer's samples
+    /// Rectangular view over the buffer's samples, on the absolute timeline (without the
+    /// track's sample offset).
     sample_rect: Option<SampleRect>,
 
     /// The data to display
@@ -29,37 +29,28 @@ pub struct Single {
     /// Set by any input setter when its value actually changes. Cleared by
     /// [`Self::update`] after recomputing the sample view.
     dirty: bool,
-
-    /// Signed sample offset used to map absolute sample indices to this buffer's local indices.
-    /// A sample at absolute index `n` reads local index `n + sample_ix_offset`.
-    pub sample_ix_offset: f64,
 }
 
-impl Single {
-    pub fn new(buffer_id: BufferId) -> Result<Self> {
-        Ok(Self {
+impl Default for Waveform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Waveform {
+    pub fn new() -> Self {
+        Self {
             screen_rect: None,
-            buffer_id,
             sample_rect: None,
             sample_view: None,
             sample_view_scale: ValueDisplayScale::default(),
             dirty: false,
-            sample_ix_offset: 0.0,
-        })
+        }
     }
 
-    /// Track-local sample rect (with [`Self::sample_ix_offset`] applied).
+    /// The sample rect on the absolute timeline, without the track's offset. For the
+    /// track-local rect use [`super::Track::local_sample_rect`].
     pub fn sample_rect(&self) -> Option<SampleRect> {
-        self.sample_rect.map(|mut sample_rect| {
-            // Convert the absolute timeline window into this buffer's local sample indices.
-            sample_rect.shift_ix_rng(self.sample_ix_offset);
-            sample_rect
-        })
-    }
-
-    /// The stored sample rect without the ix offset applied. For callers that
-    /// only need the value range or width — i.e. don't care about the offset.
-    pub fn sample_rect_raw(&self) -> Option<SampleRect> {
         self.sample_rect
     }
 
@@ -81,16 +72,18 @@ impl Single {
         }
     }
 
-    /// Create or update the sample rect to the given index range.
-    pub fn set_ix_range(
+    /// Create or update the sample rect to the given index range. A new rect takes its value
+    /// range from the buffer.
+    pub(super) fn set_ix_range(
         &mut self,
         ix_range: sample::FracIxRange,
+        buffer_id: BufferId,
         audio: &AudioManager,
     ) -> Result<()> {
         let mut new_sample_rect = match self.sample_rect {
             Some(rect) => rect,
             None => {
-                let buffer = audio.get_buffer(self.buffer_id)?;
+                let buffer = audio.get_buffer(buffer_id)?;
                 audio::SampleRect::from_buffere(buffer)
             }
         };
@@ -106,26 +99,38 @@ impl Single {
         }
     }
 
-    /// Flag the sample view as needing a recompute on the next [`Self::update`].
-    /// Used by callers that mutate a `pub` field directly (e.g. `sample_ix_offset`).
-    pub fn mark_dirty(&mut self) {
+    /// Flag the sample view as needing a recompute on the next [`Self::update`], e.g. after the
+    /// track's buffer or offset changed.
+    pub(super) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Drop the sample view (it shows another buffer now) and recompute it on the next update.
+    pub(super) fn clear_view(&mut self) {
+        self.sample_view = None;
         self.dirty = true;
     }
 
     /// Recompute [`Self::sample_view`] if any input has changed since the last
     /// call. Cheap no-op when nothing changed.
-    pub fn update(&mut self, audio: &mut AudioManager) -> Result<()> {
+    pub(super) fn update(
+        &mut self,
+        audio: &mut AudioManager,
+        buffer_id: BufferId,
+        sample_ix_offset: f64,
+    ) -> Result<()> {
         if !self.dirty {
             return Ok(());
         }
         let screen_rect = self
             .screen_rect
             .ok_or_else(|| anyhow::anyhow!("screen_rect is missing"))?;
-        let sample_rect = self
-            .sample_rect()
+        let mut sample_rect = self
+            .sample_rect
             .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
+        sample_rect.shift_ix_rng(sample_ix_offset);
         self.sample_view = Some(audio.get_sample_view(
-            self.buffer_id,
+            buffer_id,
             sample_rect,
             screen_rect,
             self.sample_view_scale,

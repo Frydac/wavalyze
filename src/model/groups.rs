@@ -90,7 +90,7 @@ impl Model {
         let file_id = self
             .tracks
             .get_track(track_id)
-            .and_then(|track| self.files.file_id_for_buffer(track.single.buffer_id));
+            .and_then(|track| self.files.file_id_for_buffer(track.buffer_id()));
         match file_id {
             Some(file_id) => index
                 .by_file

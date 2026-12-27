@@ -202,7 +202,7 @@ fn batch_reloads_shared_and_chained_diffs_preserving_workspace() {
     let b_buffer = buffer(&model, b);
     let source_track = model.find_track_id_for_buffer(a_buffer).unwrap();
     let diff = add_diff(&mut model, a_buffer, b_buffer, 2, 1);
-    let diff_buffer = model.tracks.get_track(diff).unwrap().single.buffer_id;
+    let diff_buffer = model.tracks.get_track(diff).unwrap().buffer_id();
     let chained = add_diff(&mut model, diff_buffer, b_buffer, 0, 0);
     // Deliberately reverse display order to exercise dependency ordering.
     model.tracks.tracks_order.reverse();
@@ -224,7 +224,7 @@ fn batch_reloads_shared_and_chained_diffs_preserving_workspace() {
         req.0.affected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         [
             diff_buffer,
-            model.tracks.get_track(chained).unwrap().single.buffer_id
+            model.tracks.get_track(chained).unwrap().buffer_id()
         ]
     );
     finish(&mut model, req);
@@ -239,7 +239,7 @@ fn batch_reloads_shared_and_chained_diffs_preserving_workspace() {
     let track = model.tracks.get_track(source_track).unwrap();
     assert_eq!(track.height, 123.0);
     assert!(!track.visible);
-    assert_eq!(track.single.sample_ix_offset, 7.0);
+    assert_eq!(track.sample_ix_offset(), 7.0);
     assert_eq!(data(&model, buffer(&model, a)), [9, 8, 7]);
     let metadata = model.tracks.get_track(diff).unwrap().diff.as_ref().unwrap();
     assert_eq!(
@@ -290,10 +290,7 @@ fn individual_update_uses_other_inputs_loaded_data_and_keeps_closed_tracks_close
     assert_eq!(model.files.changed_ids(), [b]);
     assert!(model.find_track_id_for_buffer(buffer(&model, a)).is_none());
     assert_eq!(
-        data(
-            &model,
-            model.tracks.get_track(diff).unwrap().single.buffer_id
-        ),
+        data(&model, model.tracks.get_track(diff).unwrap().buffer_id()),
         [8, 7]
     );
     assert_eq!(buffer(&model, b), bb);
@@ -395,12 +392,7 @@ fn preserves_selection_recipe_and_custom_offsets_and_rejects_old_statistics() {
     assert_eq!(file.total_nr_channels, 3);
     assert_eq!(data(&model, file.channels[&1].buffer_id), [50, 80]);
     assert_eq!(
-        model
-            .tracks
-            .get_track(track)
-            .unwrap()
-            .single
-            .sample_ix_offset,
+        model.tracks.get_track(track).unwrap().sample_ix_offset(),
         3.5
     );
     Action::SetBufferStats {
@@ -440,12 +432,7 @@ fn removed_intermediate_diff_is_recomputed_without_restoring_its_track() {
     let file = open(&mut model, &path);
     let input = buffer(&model, file);
     let intermediate = add_diff(&mut model, input, input, 0, 0);
-    let intermediate_buffer = model
-        .tracks
-        .get_track(intermediate)
-        .unwrap()
-        .single
-        .buffer_id;
+    let intermediate_buffer = model.tracks.get_track(intermediate).unwrap().buffer_id();
     let downstream = add_diff(&mut model, intermediate_buffer, input, 0, 0);
     model.tracks.remove_track(intermediate);
     write(&path, 1, 48000, &[9, 8]);
@@ -457,7 +444,7 @@ fn removed_intermediate_diff_is_recomputed_without_restoring_its_track() {
     assert_eq!(
         data(
             &model,
-            model.tracks.get_track(downstream).unwrap().single.buffer_id
+            model.tracks.get_track(downstream).unwrap().buffer_id()
         ),
         [-9, -8]
     );
@@ -470,7 +457,7 @@ fn removed_intermediate_diff_is_recomputed_without_restoring_its_track() {
     assert_eq!(
         data(
             &model,
-            model.tracks.get_track(downstream).unwrap().single.buffer_id
+            model.tracks.get_track(downstream).unwrap().buffer_id()
         ),
         [-4]
     );
@@ -615,12 +602,7 @@ fn reload_preserves_explicit_presets_and_revalidates_selected_layout() {
             Some(track_id)
         );
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             7.0
         );
     }

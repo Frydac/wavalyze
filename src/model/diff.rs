@@ -70,7 +70,7 @@ impl Model {
             self.tracks
                 .add_track_to_end(buffer_id, sample_rate, &self.user_config.track)?;
         if let Some(track) = self.tracks.tracks.get_mut(track_id) {
-            track.single.sample_ix_offset = sample_ix_offset as f64;
+            track.set_sample_ix_offset(sample_ix_offset as f64);
             track.use_file_offset = true;
         }
         Ok(())

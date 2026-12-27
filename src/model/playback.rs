@@ -470,7 +470,7 @@ impl Model {
             tracks.push(TrackInput {
                 buffer,
                 role,
-                offset: track.single.sample_ix_offset.round() as i64,
+                offset: track.sample_ix_offset().round() as i64,
                 group,
                 key: track_key(id),
                 audible: audibility.heard(track),
@@ -494,7 +494,7 @@ impl Model {
             let Some(track) = self.tracks.get_track(id) else {
                 continue;
             };
-            let buffer_id = track.single.buffer_id;
+            let buffer_id = track.buffer_id();
             let Ok(buffer) = self.audio.buffer_arc(buffer_id) else {
                 continue;
             };

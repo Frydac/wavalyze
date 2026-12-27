@@ -581,14 +581,14 @@ mod tests {
             )
             .unwrap();
         let track_id = model.tracks.tracks_order[0];
-        let buffer_id = model.tracks.get_track(track_id).unwrap().single.buffer_id;
+        let buffer_id = model.tracks.get_track(track_id).unwrap().buffer_id();
         let sample_rect =
             crate::audio::SampleRect::from_buffere(model.audio.get_buffer(buffer_id).unwrap());
         model
             .tracks
             .get_track_mut(track_id)
             .unwrap()
-            .single
+            .waveform
             .set_sample_rect(sample_rect);
         let initial = ValRange {
             min: -0.25,
@@ -618,8 +618,8 @@ mod tests {
                             .tracks
                             .get_track(track_id)
                             .unwrap()
-                            .single
-                            .sample_rect_raw()
+                            .waveform
+                            .sample_rect()
                             .unwrap()
                             .val_rng();
                         super::ui(
@@ -649,8 +649,8 @@ mod tests {
                 .tracks
                 .get_track(track_id)
                 .unwrap()
-                .single
-                .sample_rect_raw()
+                .waveform
+                .sample_rect()
                 .unwrap()
                 .val_rng()
                 .unwrap()

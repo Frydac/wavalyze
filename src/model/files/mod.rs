@@ -133,7 +133,7 @@ impl Files {
     }
 
     /// Resolve a buffer to the file/channel it belongs to. Used by diff tracks, whose own
-    /// `single.buffer_id` is the computed diff buffer (not in any file), to describe their sources.
+    /// `buffer_id()` is the computed diff buffer (not in any file), to describe their sources.
     pub fn channel_for_buffer(
         &self,
         buffer_id: audio::BufferId,

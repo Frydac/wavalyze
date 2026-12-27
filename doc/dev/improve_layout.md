@@ -35,7 +35,7 @@ layouts must not advance the track's parent cursor or change any sibling rectang
 The supplied rectangle is authoritative. Rendering and interaction code must not recover geometry
 from `Ui::min_rect`, `Ui::max_rect`, or `Ui::available_size`. In particular, the waveform canvas
 rectangle is passed explicitly to waveform rendering, hover handling, selection handling, and
-`Track::set_screen_rect`; the latter propagates it to `Single::screen_rect` for waveform view
+`Track::set_screen_rect`; the latter propagates it to `Waveform::screen_rect` for waveform view
 generation and sample/value mapping.
 
 Intrinsic widget size must remain local to the assigned rectangle. If content does not fit, the

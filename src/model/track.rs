@@ -4,15 +4,19 @@ use slotmap::new_key_type;
 
 #[path = "track/diff.rs"]
 pub mod diff;
-#[path = "track/single.rs"]
-pub mod single;
+#[path = "track/waveform.rs"]
+pub mod waveform;
 
 use crate::{
-    audio::manager::{AudioManager, BufferId},
+    audio::{
+        manager::{AudioManager, BufferId},
+        sample,
+        sample_rect2::SampleRect,
+    },
     rect::Rect,
 };
 use diff::Diff;
-use single::Single;
+use waveform::Waveform;
 
 new_key_type! { pub struct TrackId; }
 pub const HEADER_HEIGHT: f32 = 22.0;
@@ -33,12 +37,18 @@ pub struct Track {
     /// Is updated by/for the view when displayed
     pub screen_rect: Option<Rect>,
 
-    /// One item for now
-    // track_item: TrackItem,
-    pub single: Single,
+    /// The buffer with this track's samples (for a diff track: the diff buffer).
+    buffer_id: BufferId,
 
-    /// Present for tracks created by a diff action. `single` remains the render target for now;
-    /// future diff render modes can use this metadata to draw/overlay the source buffers.
+    /// Signed sample offset mapping absolute sample indices to this buffer's local indices: a
+    /// sample at absolute index `n` reads local index `n + sample_ix_offset`. Shared by all lanes.
+    sample_ix_offset: f64,
+
+    /// The waveform lane.
+    pub waveform: Waveform,
+
+    /// Present for tracks created by a diff action. The track's buffer is the diff buffer; future
+    /// diff render modes can use this metadata to draw/overlay the source buffers.
     pub diff: Option<Diff>,
 
     /// Sample rate of the underlying buffer. Needed to convert between the shared
@@ -46,7 +56,7 @@ pub struct Track {
     pub sample_rate: u32,
 
     /// Whether this file-backed track follows its source file's sample offset.
-    /// `single.sample_ix_offset` remains the effective absolute offset used for rendering.
+    /// [`Self::sample_ix_offset`] remains the effective absolute offset used for rendering.
     pub use_file_offset: bool,
 
     track_md: TrackMetaData,
@@ -104,11 +114,11 @@ impl TrackFlag {
 
 impl Track {
     pub fn new2(buffer_id: BufferId, sample_rate: u32, track_config: &TrackConfig) -> Result<Self> {
-        let single = Single::new(buffer_id)?;
-
         Ok(Self {
             screen_rect: None,
-            single,
+            buffer_id,
+            sample_ix_offset: 0.0,
+            waveform: Waveform::new(),
             diff: None,
             sample_rate,
             use_file_offset: false,
@@ -128,25 +138,67 @@ impl Track {
         let mut track = Self::new2(diff.buffer_id_diff, sample_rate, track_config)?;
         // The generated diff buffer is a normal waveform buffer, but it may start before/after
         // absolute sample zero depending on the source offsets.
-        track.single.sample_ix_offset = diff.sample_ix_offset_diff as f64;
+        track.sample_ix_offset = diff.sample_ix_offset_diff as f64;
         track.diff = Some(diff);
         Ok(track)
     }
 }
 
 impl Track {
+    pub fn buffer_id(&self) -> BufferId {
+        self.buffer_id
+    }
+
+    /// Show another buffer (e.g. after a reload); the lanes recompute from it.
+    pub fn set_buffer_id(&mut self, buffer_id: BufferId) {
+        self.buffer_id = buffer_id;
+        self.waveform.clear_view();
+    }
+
+    pub fn sample_ix_offset(&self) -> f64 {
+        self.sample_ix_offset
+    }
+
+    /// Set the absolute sample offset; returns whether it changed. The lanes recompute.
+    pub fn set_sample_ix_offset(&mut self, sample_ix_offset: f64) -> bool {
+        if self.sample_ix_offset == sample_ix_offset {
+            return false;
+        }
+        self.sample_ix_offset = sample_ix_offset;
+        self.waveform.mark_dirty();
+        true
+    }
+
+    /// The waveform's sample rect in this buffer's local indices (with
+    /// [`Self::sample_ix_offset`] applied).
+    pub fn local_sample_rect(&self) -> Option<SampleRect> {
+        self.waveform.sample_rect().map(|mut sample_rect| {
+            sample_rect.shift_ix_rng(self.sample_ix_offset);
+            sample_rect
+        })
+    }
+
+    /// Show the given absolute index range in the lanes.
+    pub fn set_ix_range(
+        &mut self,
+        ix_range: sample::FracIxRange,
+        audio: &AudioManager,
+    ) -> Result<()> {
+        self.waveform.set_ix_range(ix_range, self.buffer_id, audio)
+    }
+
     pub fn set_screen_rect(&mut self, screen_rect: Rect) {
         if self.screen_rect != Some(screen_rect) {
             self.screen_rect = Some(screen_rect);
         }
-        self.single.set_screen_rect(screen_rect);
+        self.waveform.set_screen_rect(screen_rect);
     }
 
-    /// Bring the inner items' view buffers up to date for this frame.
-    /// Each item internally decides whether anything actually needs recomputing.
+    /// Bring the lanes' view buffers up to date for this frame.
+    /// Each lane internally decides whether anything actually needs recomputing.
     pub fn update(&mut self, audio: &mut AudioManager) -> Result<()> {
-        self.single.update(audio)?;
-        Ok(())
+        self.waveform
+            .update(audio, self.buffer_id, self.sample_ix_offset)
     }
 }
 
@@ -175,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn set_screen_rect_keeps_track_and_single_geometry_in_sync() {
+    fn set_screen_rect_keeps_track_and_waveform_geometry_in_sync() {
         let mut audio = AudioManager::default();
         let buffer_id = insert_buffer(&mut audio, 32);
         let mut track = Track::new2(buffer_id, 48_000, &TrackConfig::default()).unwrap();
@@ -184,7 +236,7 @@ mod tests {
         track.set_screen_rect(waveform_rect);
 
         assert_eq!(track.screen_rect, Some(waveform_rect));
-        assert_eq!(track.single.screen_rect(), Some(waveform_rect));
+        assert_eq!(track.waveform.screen_rect(), Some(waveform_rect));
     }
 
     #[test]
@@ -193,26 +245,22 @@ mod tests {
         let buffer_id = insert_buffer(&mut audio, 32);
         let mut track = Track::new2(buffer_id, 48_000, &TrackConfig::default()).unwrap();
         track.set_screen_rect(Rect::new(0.0, 0.0, 16.0, 40.0));
-        track.single.set_display_scale(ValueDisplayScale::default());
-
         track
-            .single
-            .set_ix_range((0.0..16.0).into(), &audio)
-            .unwrap();
+            .waveform
+            .set_display_scale(ValueDisplayScale::default());
+
+        track.set_ix_range((0.0..16.0).into(), &audio).unwrap();
         track.update(&mut audio).unwrap();
 
-        let initial_view = track.single.get_sample_view().unwrap();
+        let initial_view = track.waveform.get_sample_view().unwrap();
         assert!(
             matches!(initial_view.data, ViewData::Single(ref data) if !data.samples.is_empty())
         );
 
-        track
-            .single
-            .set_ix_range((64.0..96.0).into(), &audio)
-            .unwrap();
+        track.set_ix_range((64.0..96.0).into(), &audio).unwrap();
         track.update(&mut audio).unwrap();
 
-        let updated_view = track.single.get_sample_view().unwrap();
+        let updated_view = track.waveform.get_sample_view().unwrap();
         assert_eq!(updated_view.data, ViewData::MinMax(vec![]));
     }
 }

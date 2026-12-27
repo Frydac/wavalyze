@@ -416,7 +416,7 @@ fn visible_tracks_duration_s(model: &model::Model) -> Option<f64> {
         if !track.visible {
             continue;
         }
-        let Ok(buffer) = model.audio.get_buffer(track.single.buffer_id) else {
+        let Ok(buffer) = model.audio.get_buffer(track.buffer_id()) else {
             continue;
         };
         let sample_rate = buffer.sample_rate();

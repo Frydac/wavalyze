@@ -227,7 +227,7 @@ fn ui_waveform(
         .tracks
         .get_track(track_id)
         .filter(|track| track.show_peak_marker)
-        .and_then(|track| model.audio.stats.get(track.single.buffer_id))
+        .and_then(|track| model.audio.stats.get(track.buffer_id()))
         .and_then(|stats| stats.peak)
         .map(|peak| peak.global_ix);
     let mut waveform_colors = theme_colors.clone();
@@ -235,7 +235,7 @@ fn ui_waveform(
         && let Some(color) = model
             .tracks
             .get_track(track_id)
-            .and_then(|track| model.files.color_for_buffer(track.single.buffer_id))
+            .and_then(|track| model.files.color_for_buffer(track.buffer_id()))
     {
         waveform_colors.waveform = color;
     }
@@ -261,20 +261,19 @@ fn ui_waveform(
         )
     });
 
-    track.single.set_ix_range(sample_ix_range, &model.audio)?;
+    track.set_ix_range(sample_ix_range, &model.audio)?;
     // `Track::set_screen_rect` propagates the same rectangle to `Single`, which marks the cached
     // waveform view dirty whenever the canvas geometry changes.
     track.set_screen_rect(waveform_screen_rect);
-    track.single.set_display_scale(display_scale);
+    track.waveform.set_display_scale(display_scale);
     track.update(&mut model.audio)?;
-    let sample_view = track.single.get_sample_view()?;
+    let sample_view = track.waveform.get_sample_view()?;
 
     let screen_rect = track
         .screen_rect
         .ok_or_else(|| anyhow::anyhow!("screen_rect is missing"))?;
     let sample_rect = track
-        .single
-        .sample_rect()
+        .local_sample_rect()
         .ok_or_else(|| anyhow::anyhow!("sample_rect is missing"))?;
 
     draw_waveform(

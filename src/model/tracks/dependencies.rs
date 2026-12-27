@@ -46,10 +46,10 @@ impl Tracks {
             .copied()
             .filter(|id| {
                 self.get_track(*id)
-                    .is_some_and(|t| affected_ids.contains(&t.single.buffer_id))
+                    .is_some_and(|t| affected_ids.contains(&t.buffer_id()))
                     || self
                         .get_track(*id)
-                        .is_some_and(|t| changed.contains(&t.single.buffer_id))
+                        .is_some_and(|t| changed.contains(&t.buffer_id()))
             })
             .collect()
     }
@@ -64,11 +64,9 @@ impl Tracks {
         // Update existing track records rather than recreating them: their IDs, visibility,
         // heights, offsets, and selections still describe the same user workspace.
         for track in self.tracks.values_mut() {
-            if let Some(id) = replacements.get(&track.single.buffer_id) {
-                track.single.buffer_id = *id;
+            if let Some(id) = replacements.get(&track.buffer_id()) {
+                track.set_buffer_id(*id);
                 track.sample_rate = audio.buffers[*id].sample_rate();
-                track.single.sample_view = None;
-                track.single.mark_dirty();
             }
             if let Some(diff) = &mut track.diff {
                 for id in [

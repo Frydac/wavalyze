@@ -225,7 +225,7 @@ pub(crate) fn accent_colors(model: &Model, track_id: TrackId) -> [Option<egui::C
             model.files.color_for_buffer(diff.buffer_id_b),
         ]
     } else {
-        [model.files.color_for_buffer(track.single.buffer_id), None]
+        [model.files.color_for_buffer(track.buffer_id()), None]
     }
 }
 
@@ -438,10 +438,7 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
     if let Some(rect) = layout.value_overview
         && let Some(track) = model.tracks.get_track(track_id)
     {
-        let range = track
-            .single
-            .sample_rect_raw()
-            .and_then(|rect| rect.val_rng());
+        let range = track.waveform.sample_rect().and_then(|rect| rect.val_rng());
         let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
         value_overview::ui(
             ui,
@@ -469,7 +466,7 @@ fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, r
     let Some(track) = model.tracks.get_track(track_id) else {
         return;
     };
-    let mut sample_ix_offset = track.single.sample_ix_offset;
+    let mut sample_ix_offset = track.sample_ix_offset();
     let mut use_file_offset = track.use_file_offset;
     let file_backed = model.get_file_channel_for_track(track_id).is_some();
 
@@ -569,7 +566,7 @@ fn ui_stats_viewport(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, re
     let Some(buffer_id) = model
         .tracks
         .get_track(track_id)
-        .map(|track| track.single.buffer_id)
+        .map(|track| track.buffer_id())
     else {
         return;
     };

@@ -218,7 +218,7 @@ impl Model {
             .copied()
             .filter(|id| {
                 self.tracks.get_track(*id).is_some_and(|track| {
-                    track.diff.is_none() && buffers.contains(&track.single.buffer_id)
+                    track.diff.is_none() && buffers.contains(&track.buffer_id())
                 })
             })
             .collect();
@@ -251,7 +251,7 @@ impl Model {
                         &self.user_config.track,
                     )?;
                     let track = self.tracks.get_track_mut(id).unwrap();
-                    track.single.sample_ix_offset = result.offsets[side] as f64;
+                    track.set_sample_ix_offset(result.offsets[side] as f64);
                     track.use_file_offset = true;
                     id
                 };

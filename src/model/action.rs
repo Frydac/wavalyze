@@ -640,7 +640,7 @@ impl Action {
                 if track.use_file_offset {
                     return Ok(());
                 }
-                let buffer_id = track.single.buffer_id;
+                let buffer_id = track.buffer_id();
                 model.start_detect_offset_job(
                     jobs::OffsetDetectionTarget::Track {
                         track_id,
@@ -684,7 +684,7 @@ impl Action {
                         } => model
                             .tracks
                             .get_track(track_id)
-                            .is_some_and(|t| t.single.buffer_id == buffer_id),
+                            .is_some_and(|t| t.buffer_id() == buffer_id),
                     };
                 if current {
                     Action::OffsetDetected(result).process(model)?;
@@ -700,7 +700,7 @@ impl Action {
                             let target_is_current = model
                                 .tracks
                                 .get_track(track_id)
-                                .is_some_and(|track| track.single.buffer_id == buffer_id);
+                                .is_some_and(|track| track.buffer_id() == buffer_id);
                             if target_is_current {
                                 model.set_track_sample_ix_offset(track_id, sample_ix_offset as f64);
                             }
@@ -762,8 +762,7 @@ impl Action {
                         .tracks
                         .get_track(track_id)
                         .ok_or_else(|| anyhow::anyhow!("Track {:?} not found", track_id))?
-                        .single
-                        .buffer_id;
+                        .buffer_id();
                     model.start_detect_peak_job(track_id, buffer_id, local_range)?;
                 }
             }
@@ -806,7 +805,7 @@ impl Action {
                 let offset = model
                     .tracks
                     .get_track(track_id)
-                    .map(|track| track.single.sample_ix_offset.round() as i64)
+                    .map(|track| track.sample_ix_offset().round() as i64)
                     .unwrap_or(0);
                 let buffer_len = model.audio.get_buffer(buffer_id)?.nr_samples() as i64;
                 // Global-timeline range: the selection if any, else the whole buffer mapped to
@@ -850,10 +849,10 @@ impl Action {
                         model.tracks.get_track(dropped_on),
                     )
                 {
-                    let buffer_id_a = track_a.single.buffer_id;
-                    let buffer_id_b = track_b.single.buffer_id;
-                    let sample_ix_offset_a = track_a.single.sample_ix_offset.round() as i64;
-                    let sample_ix_offset_b = track_b.single.sample_ix_offset.round() as i64;
+                    let buffer_id_a = track_a.buffer_id();
+                    let buffer_id_b = track_b.buffer_id();
+                    let sample_ix_offset_a = track_a.sample_ix_offset().round() as i64;
+                    let sample_ix_offset_b = track_b.sample_ix_offset().round() as i64;
                     model
                         .start_diff_buffers_job(
                             buffer_id_a,
@@ -1066,8 +1065,7 @@ mod tests {
                 .tracks
                 .get_track(track_ids[0])
                 .unwrap()
-                .single
-                .sample_ix_offset,
+                .sample_ix_offset(),
             7.0
         );
         assert_eq!(
@@ -1075,8 +1073,7 @@ mod tests {
                 .tracks
                 .get_track(track_ids[1])
                 .unwrap()
-                .single
-                .sample_ix_offset,
+                .sample_ix_offset(),
             3.0
         );
     }
@@ -1108,12 +1105,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             5.0
         );
     }
@@ -1139,12 +1131,7 @@ mod tests {
 
         assert_eq!(model.job_mgr.pending(), 0);
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             0.0
         );
     }
@@ -1178,12 +1165,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            model
-                .tracks
-                .get_track(track_id)
-                .unwrap()
-                .single
-                .sample_ix_offset,
+            model.tracks.get_track(track_id).unwrap().sample_ix_offset(),
             0.0
         );
     }

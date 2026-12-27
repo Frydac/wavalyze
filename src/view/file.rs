@@ -536,13 +536,13 @@ fn affected_tracks_hover(
                             "A {}, B {}; display {}",
                             diff.sample_ix_offset_a,
                             diff.sample_ix_offset_b,
-                            track.single.sample_ix_offset
+                            track.sample_ix_offset()
                         ),
                     )
                 } else {
                     (
-                        describe(track.single.buffer_id),
-                        track.single.sample_ix_offset.to_string(),
+                        describe(track.buffer_id()),
+                        track.sample_ix_offset().to_string(),
                     )
                 };
                 ui.label(label);

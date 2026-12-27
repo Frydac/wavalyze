@@ -136,8 +136,7 @@ fn role_changes_preserve_model_audio_and_track_state() {
                 .tracks
                 .get_track(id)
                 .unwrap()
-                .single
-                .sample_ix_offset),
+                .sample_ix_offset()),
             Some(9.0)
         );
     }
