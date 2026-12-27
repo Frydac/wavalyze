@@ -68,7 +68,7 @@ impl std::fmt::Debug for SpectrumWorker {
 
 impl SpectrumWorker {
     /// The last curve computed for `track_id`, and what it is of.
-    pub fn shown(&self, track_id: TrackId) -> Option<(&Key, &Spectrum)> {
+    pub fn shown(&self, track_id: TrackId) -> Option<(&Key, &Arc<Spectrum>)> {
         let (key, spectrum) = self.curves.get(&track_id)?.shown.as_ref()?;
         Some((key, spectrum))
     }
