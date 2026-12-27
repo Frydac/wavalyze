@@ -78,6 +78,12 @@ module TestData
     end
   end
 
+  def self.generate_sine_sweep(output_dir: DEFAULT_OUTPUT_DIR)
+    path = data_dir(output_dir, file: 'sine_sweep.wav')
+    SoundFileBuilder.new.set(bit_depth: 32, sample_type: SampleType::FLOAT,
+                             frequency: 20, end_frequency: 20_000, duration: 10).build(path)
+  end
+
   # Literal orders from Auro-3D in multi-channel WAV, Revision 2 (2024-04-19).
   # 22.0 is derived from 22.2 by omitting LFE (bit 3) and LFE2 (bit 18).
   # WAVEX masks are independent of imported internal layout masks and ID numbers.
@@ -182,6 +188,7 @@ module TestData
       @sample_rate = 48_000
       @signal = SignalType::SINE
       @frequency = 440
+      @end_frequency = nil
       @amplitude = 0.5
       @duration = 1
       @nr_channels = 1
@@ -239,7 +246,11 @@ module TestData
     def build(fn)
       args = %W[-n -r #{@sample_rate} -c #{@nr_channels} -b #{@bit_depth} -e #{@sample_type} #{fn} synth #{@duration}]
       @nr_channels.times do |i|
-        args += %W[#{@signal} #{@frequency + i * 200}]
+        offset_hz = i * 200
+        frequency = (@frequency + offset_hz).to_s
+        # A colon between endpoints tells SoX to sweep linearly in Hz.
+        frequency += ":#{@end_frequency + offset_hz}" if @end_frequency
+        args += [@signal.to_s, frequency]
       end
       args += %W[vol #{@amplitude}]
       sox(args)
@@ -259,14 +270,15 @@ if $PROGRAM_NAME == __FILE__
   begin
     options = { kind: 'all', output_dir: TestData::DEFAULT_OUTPUT_DIR }
     OptionParser.new do |parser|
-      parser.banner = 'Usage: ruby scripts/generate_test_data.rb [--kind all|basic|wavex] [--output-dir PATH]'
-      parser.on('--kind KIND', %w[all basic wavex], 'Which fixtures to generate') { |kind| options[:kind] = kind }
+      parser.banner = 'Usage: ruby scripts/generate_test_data.rb [--kind all|basic|wavex|sine-sweep] [--output-dir PATH]'
+      parser.on('--kind KIND', %w[all basic wavex sine-sweep], 'Which fixtures to generate') { |kind| options[:kind] = kind }
       parser.on('--output-dir PATH', 'Output directory (default: repository data/)') { |path| options[:output_dir] = path }
     end.parse!
     raise ArgumentError, "Unexpected arguments: #{ARGV.join(' ')}" unless ARGV.empty?
 
     TestData.generate_basic(output_dir: options[:output_dir]) if %w[all basic].include?(options[:kind])
     TestData.generate_wavex(output_dir: options[:output_dir]) if %w[all wavex].include?(options[:kind])
+    TestData.generate_sine_sweep(output_dir: options[:output_dir]) if %w[all sine-sweep].include?(options[:kind])
   rescue ArgumentError, OptionParser::ParseError, SystemCallError, RuntimeError => e
     warn e.message
     exit 1

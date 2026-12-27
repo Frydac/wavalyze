@@ -180,13 +180,19 @@ nix develop ./dev/nix
 There are scripts to generate .wav files useful during development.
 
 ```sh
-rake create_test_data      # Basic SoX fixtures plus WAVEX fixtures
+rake create_test_data      # All fixtures (requires SoX)
 rake test_data:basic       # Basic fixtures only (requires SoX)
 rake test_data:wavex       # WAVEX fixtures only (Ruby, no SoX required)
+rake test_data:sine_sweep  # Spectrum test sweep (requires SoX)
 ```
 
 The generation code lives in `scripts/generate_test_data.rb`. Basic fixtures keep
 their existing filenames in `data/`. WAVEX fixtures go into `data/wavex/`.
+
+`data/sine_sweep.wav` contains a 10-second linear sweep from 20 Hz to 20 kHz
+at 0.5 peak amplitude, in mono 48 kHz, 32-bit float WAV format. The full sweep
+spends equal time in equal-width frequency bands, giving a roughly flat power
+spectrum inside the swept band. At 5 seconds the instantaneous frequency is 10,010 Hz.
 
 Each WAVEX file contains one second of 48 kHz, 16-bit PCM with an explicit
 WAVEFORMATEXTENSIBLE channel mask.

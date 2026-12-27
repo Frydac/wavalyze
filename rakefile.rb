@@ -27,7 +27,12 @@ namespace :test_data do
     task :wavex do
         ruby File.expand_path('scripts/generate_test_data.rb', __dir__), '--kind', 'wavex'
     end
+
+    desc 'Generate a linear sine sweep WAV for spectrum checks (requires SoX)'
+    task :sine_sweep do
+        ruby File.expand_path('scripts/generate_test_data.rb', __dir__), '--kind', 'sine-sweep'
+    end
 end
 
-desc 'Generate basic and WAVEX audio fixtures'
-task create_test_data: ['test_data:basic', 'test_data:wavex']
+desc 'Generate basic, WAVEX, and sine sweep audio fixtures'
+task create_test_data: ['test_data:basic', 'test_data:wavex', 'test_data:sine_sweep']
