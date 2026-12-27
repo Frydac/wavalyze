@@ -30,6 +30,7 @@ pub mod track;
 pub mod track_selection;
 pub mod tracks;
 pub mod types;
+mod ui_waker;
 pub mod view_buffer;
 mod visibility;
 

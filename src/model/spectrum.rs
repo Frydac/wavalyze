@@ -15,7 +15,7 @@ use crate::{
         manager::BufferId,
         spectrum::{Request, Spectrum, compute},
     },
-    model::{Model, track::TrackId},
+    model::{Model, track::TrackId, ui_waker::UiWaker},
 };
 
 /// What a curve shows: a request on a buffer.
@@ -41,8 +41,7 @@ struct Done {
 pub struct SpectrumWorker {
     tx: Sender<Done>,
     rx: Receiver<Done>,
-    /// To wake the UI when a curve is done; set by the first drain.
-    ctx: Option<egui::Context>,
+    waker: UiWaker,
     curves: HashMap<TrackId, Curve>,
 }
 
@@ -52,7 +51,7 @@ impl Default for SpectrumWorker {
         Self {
             tx,
             rx,
-            ctx: None,
+            waker: UiWaker::default(),
             curves: HashMap::new(),
         }
     }
@@ -147,7 +146,7 @@ impl Model {
         };
         curve.in_flight = Some(key);
         let tx = worker.tx.clone();
-        let ctx = worker.ctx.clone();
+        let wake = worker.waker.start();
         rayon::spawn(move || {
             let spectrum = compute(&buffer, &key.request);
             let _ = tx.send(Done {
@@ -155,9 +154,7 @@ impl Model {
                 key,
                 spectrum,
             });
-            if let Some(ctx) = ctx {
-                ctx.request_repaint();
-            }
+            wake.done();
         });
     }
 
@@ -165,9 +162,6 @@ impl Model {
     /// arrived.
     pub fn drain_spectra(&mut self, ctx: &egui::Context) -> bool {
         let worker = &mut self.spectra;
-        if worker.ctx.is_none() {
-            worker.ctx = Some(ctx.clone());
-        }
         let mut any = false;
         while let Ok(Done {
             track_id,
@@ -191,6 +185,11 @@ impl Model {
             }
             buffer_id.is_some() || curve.in_flight.is_some()
         });
+        let busy = worker
+            .curves
+            .values()
+            .any(|curve| curve.in_flight.is_some());
+        worker.waker.poll(ctx, busy);
         any
     }
 }

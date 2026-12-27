@@ -130,7 +130,7 @@ impl View {
         if self.model.drain_action_messages() {
             ctx.request_repaint();
         }
-        // Finished spectrogram images; the worker wakes the UI when one is done.
+        // Finished spectrogram images and spectrum curves.
         self.model.drain_spectrograms(ctx);
         self.model.drain_spectra(ctx);
         self.model.playback.collect_garbage();

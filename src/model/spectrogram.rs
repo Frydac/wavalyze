@@ -12,6 +12,7 @@ use crate::{
             TrackId,
             spectrogram::{Key, Shown},
         },
+        ui_waker::UiWaker,
     },
 };
 
@@ -24,8 +25,7 @@ struct Done {
 pub struct SpectrogramWorker {
     tx: Sender<Done>,
     rx: Receiver<Done>,
-    /// To wake the UI when an image is done; set by the first drain.
-    ctx: Option<egui::Context>,
+    waker: UiWaker,
     in_flight: usize,
 }
 
@@ -35,7 +35,7 @@ impl Default for SpectrogramWorker {
         Self {
             tx,
             rx,
-            ctx: None,
+            waker: UiWaker::default(),
             in_flight: 0,
         }
     }
@@ -113,7 +113,7 @@ impl Model {
         let worker = &mut self.spectrograms;
         worker.in_flight += 1;
         let tx = worker.tx.clone();
-        let ctx = worker.ctx.clone();
+        let wake = worker.waker.start();
         rayon::spawn(move || {
             let image = render(&buffer, &key.request);
             let _ = tx.send(Done {
@@ -121,18 +121,13 @@ impl Model {
                 key,
                 image,
             });
-            if let Some(ctx) = ctx {
-                ctx.request_repaint();
-            }
+            wake.done();
         });
     }
 
     /// Upload finished spectrogram images to their lanes. Returns whether any arrived.
     pub fn drain_spectrograms(&mut self, ctx: &egui::Context) -> bool {
         let worker = &mut self.spectrograms;
-        if worker.ctx.is_none() {
-            worker.ctx = Some(ctx.clone());
-        }
         let mut any = false;
         while let Ok(Done {
             track_id,
@@ -162,6 +157,7 @@ impl Model {
                 buffer_id,
             );
         }
+        worker.waker.poll(ctx, worker.in_flight > 0);
         any
     }
 }
