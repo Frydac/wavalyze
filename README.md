@@ -43,6 +43,8 @@ I don't use this version, so some keymaps and mouse interactions might not work 
   * Configure zoom level for when to show sample-level details
 - Calculate track statistics (dB-RMS, peak) over a selection
   - Visual indication of peak value in selection
+- Spectrogram per track, instead of the waveform or below it (Settings → Spectrogram)
+- Spectrum window comparing tracks over the selection or the visible range (View → Spectrum)
 - Diff files/tracks, with offset adjustment.
   To diff 2 fils:
   * drop 2 files from external file browser at once

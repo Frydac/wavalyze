@@ -26,6 +26,13 @@ Start inside waveform with Ctrl + left-button press, then drag. Rectangle is cli
 - Selection and right-drag panning are blocked while gesture owns pointer, including after cancellation.
 - Click without dragging, or rectangle with zero width or height, does nothing.
 
+## Spectrogram and Spectrum window
+
+Over a spectrogram the same controls apply, with frequency in place of sample value. Double-click
+its frequency ruler to show all frequencies again.
+
+In the Spectrum window, hover over **ℹ** for its zoom and pan controls.
+
 ## Files sidebar
 
 Drag an open file header onto another to choose channel pairs for a diff.
