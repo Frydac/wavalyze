@@ -1,11 +1,11 @@
-//! Per-track playback controls: play-as-mono, mute and solo buttons (◎ M S), the A/B tag and
-//! the trim, for a track or all tracks of a group or file.
+//! Per-track controls: play-as-mono, mute and solo buttons (◎ M S), the A/B tag, the trim, and
+//! the lanes tag (waveform, spectrogram, both), for a track or all tracks of a group or file.
 
 use crate::{
     model::{
         Action, Model,
         groups::GroupId,
-        track::{FlagScope, TrackFlag, TrackId},
+        track::{FlagScope, Lanes, TrackFlag, TrackId},
     },
     playback::{AbSide, Playback},
     wav::file::FileId,
@@ -185,7 +185,7 @@ pub fn ab_tag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
     };
     let hover = format!(
         "A/B side: with A on, only tracks on A are heard; with B on, only those on B.\n\
-         • Click: – → A → B → –, {what}{state}"
+         • Click: – › A › B › –, {what}{state}"
     );
     if ui.add(button).on_hover_text(hover).clicked() {
         let next = match common {
@@ -197,6 +197,122 @@ pub fn ab_tag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
             scope,
             side: next,
         });
+    }
+}
+
+/// The lanes tag: a small wave (waveform), a small grid (spectrogram), or the wave above the
+/// grid (both), like the lanes themselves. Faint when a group's or file's tracks differ. Click
+/// cycles waveform -> both -> spectrogram; Shift+click on a track: all tracks of its group;
+/// Ctrl+click: only these (all other tracks back to the waveform). Call after [`ab_tag`] in the
+/// same right-to-left layout, so it sits left of the A/B tag.
+pub fn lanes_tag(ui: &mut egui::Ui, model: &mut Model, target: Target) {
+    let tracks = match target {
+        Target::Track(id) => vec![id],
+        Target::Group(group) => model.group_track_ids(group),
+        Target::File(file_id) => model.file_track_ids(file_id),
+    };
+    let all: Vec<Lanes> = tracks
+        .iter()
+        .filter_map(|&id| model.tracks.get_track(id).map(|t| t.lanes))
+        .collect();
+    let Some(&first) = all.first() else {
+        return;
+    };
+    let common = all.iter().all(|&lanes| lanes == first).then_some(first);
+    let modifiers = ui.input(|i| i.modifiers);
+    let (scope, what) = match target {
+        Target::Track(_) if modifiers.shift => (FlagScope::Group, "this track"),
+        Target::Track(_) => (FlagScope::Track, "this track"),
+        Target::Group(_) => (FlagScope::Group, "all tracks of this group"),
+        Target::File(_) => (FlagScope::File, "all tracks of this file"),
+    };
+
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(height * 1.4, height), egui::Sense::click());
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect(
+        rect,
+        visuals.corner_radius,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        egui::epaint::StrokeKind::Inside,
+    );
+    let color = match common {
+        Some(_) => visuals.text_color(),
+        None => ui.visuals().weak_text_color(),
+    };
+    let icon = rect.shrink2(egui::vec2(3.0, 2.0));
+    match common.unwrap_or(Lanes::Both) {
+        Lanes::Waveform => paint_wave(ui, icon, color),
+        Lanes::Spectrogram => paint_grid(ui, icon, color),
+        Lanes::Both => {
+            let (top, bottom) = icon.split_top_bottom_at_fraction(0.5);
+            paint_wave(ui, top.shrink2(egui::vec2(0.0, 0.5)), color);
+            paint_grid(ui, bottom.shrink2(egui::vec2(0.0, 0.5)), color);
+        }
+    }
+
+    let shown = match common {
+        Some(Lanes::Waveform) => "Shows the waveform.",
+        Some(Lanes::Both) => "Shows the waveform and the spectrogram below it.",
+        Some(Lanes::Spectrogram) => "Shows the spectrogram.",
+        None => "The tracks show different lanes.",
+    };
+    let shift_note = match target {
+        Target::Track(_) => SHIFT_NOTE,
+        _ => "",
+    };
+    let hover = format!(
+        "{shown}\n• Click: waveform › both › spectrogram › waveform, {what}{shift_note}\n\
+         • Ctrl+click: only {what} (all other tracks: waveform)"
+    );
+    if response.on_hover_text(hover).clicked() {
+        let next = common.map_or(Lanes::Both, Lanes::next);
+        model.actions.push(Action::SetTrackLanes {
+            track_id: tracks[0],
+            scope,
+            lanes: next,
+            exclusive: modifiers.command,
+        });
+    }
+}
+
+/// One and a half periods of a sine across `rect`.
+fn paint_wave(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+    const POINTS: usize = 17;
+    let points = (0..POINTS)
+        .map(|i| {
+            let t = i as f32 / (POINTS - 1) as f32;
+            let y = (t * 3.0 * std::f32::consts::PI).sin();
+            egui::pos2(
+                rect.lerp_inside(egui::vec2(t, 0.0)).x,
+                rect.center().y - y * rect.height() / 2.0,
+            )
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(1.2, color)));
+}
+
+/// A small heat map: cells of `color` at varying strength, like a spectrogram.
+fn paint_grid(ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+    const ROWS: usize = 3;
+    const COLUMNS: usize = 5;
+    const STRENGTH: [[f32; COLUMNS]; ROWS] = [
+        [0.25, 0.5, 0.3, 0.6, 0.35],
+        [0.6, 0.9, 0.5, 1.0, 0.55],
+        [1.0, 0.7, 0.9, 0.8, 1.0],
+    ];
+    let rows = if rect.height() < 5.0 { 2 } else { ROWS };
+    let cell = egui::vec2(rect.width() / COLUMNS as f32, rect.height() / rows as f32);
+    for (row, strengths) in STRENGTH[ROWS - rows..].iter().enumerate() {
+        for (column, &strength) in strengths.iter().enumerate() {
+            let min = rect.min + egui::vec2(column as f32 * cell.x, row as f32 * cell.y);
+            let cell_rect = egui::Rect::from_min_size(min, cell).shrink(0.3);
+            ui.painter()
+                .rect_filled(cell_rect, 0.0, color.gamma_multiply(strength));
+        }
     }
 }
 

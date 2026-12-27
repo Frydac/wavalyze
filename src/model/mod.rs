@@ -15,6 +15,7 @@ pub mod diff_pairing;
 pub mod groups;
 pub mod hover_info;
 pub mod jobs;
+mod lanes;
 pub mod pending_drop;
 pub mod pending_track_diff;
 mod playback;

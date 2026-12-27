@@ -3,7 +3,7 @@ use crate::{
         Action, Model,
         config::ThemeColors,
         hover_info::{HoverInfo, HoverInfoE},
-        track::TrackId,
+        track::{Lane, TrackId},
     },
     view::util::{rpc, zoom_delta_to_scroll_delta},
 };
@@ -20,10 +20,13 @@ fn waveform_contains_pointer(waveform_rect: egui::Rect, pointer: egui::Pos2) -> 
     waveform_rect.contains(pointer)
 }
 
+/// The hover lines and wheel input of one lane; the wheel pans and zooms along y only in the
+/// waveform lane.
 pub fn ui_hover(
     ui: &mut egui::Ui,
     model: &mut Model,
     track_id: TrackId,
+    lane: Lane,
     waveform_rect: egui::Rect,
     theme_colors: &ThemeColors,
 ) {
@@ -59,7 +62,11 @@ pub fn ui_hover(
     }
 
     let _hover_response = ui
-        .interact(waveform_rect, egui::Id::new(track_id), egui::Sense::hover())
+        .interact(
+            waveform_rect,
+            egui::Id::new((track_id, lane)),
+            egui::Sense::hover(),
+        )
         .on_hover_cursor(egui::CursorIcon::None);
 
     if let Some(pos) = ui.ctx().pointer_hover_pos()
@@ -91,6 +98,8 @@ pub fn ui_hover(
                     TrackScrollAction::PanX { nr_pixels } => {
                         model.actions.push(Action::PanX { nr_pixels });
                     }
+                    TrackScrollAction::PanY { .. } | TrackScrollAction::ZoomY { .. }
+                        if lane != Lane::Waveform => {}
                     TrackScrollAction::PanY { nr_pixels } => {
                         model.actions.push(Action::PanY {
                             track_id,

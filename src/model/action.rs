@@ -11,7 +11,7 @@ use crate::{
         hover_info::HoverInfoE,
         jobs,
         selection_info::SelectionInfoE,
-        track::{FlagScope, TrackFlag, TrackId},
+        track::{FlagScope, Lanes, TrackFlag, TrackId},
         track_selection::TrackSelectionMode,
     },
     playback::AbSide,
@@ -255,6 +255,21 @@ pub enum Action {
         track_id: TrackId,
         scope: FlagScope,
         side: Option<AbSide>,
+    },
+    /// Show `lanes` (waveform, spectrogram, both) on the tracks `scope` reaches from a track;
+    /// `exclusive`: all other tracks back to the waveform only.
+    SetTrackLanes {
+        track_id: TrackId,
+        scope: FlagScope,
+        lanes: Lanes,
+        exclusive: bool,
+    },
+    /// Set the waveform's share of a track's height with both lanes shown. `all_tracks`: all
+    /// other tracks get the same waveform height in pixels (not the same share).
+    SetTrackLaneSplit {
+        track_id: TrackId,
+        split: f32,
+        all_tracks: bool,
     },
     /// Set the trim (dB) of the tracks `scope` reaches from a track.
     SetTrackGain {
@@ -550,6 +565,19 @@ impl Action {
                 scope,
                 gain_db,
             } => model.set_track_gain(track_id, scope, gain_db),
+            Action::SetTrackLanes {
+                track_id,
+                scope,
+                lanes,
+                exclusive,
+            } => model.set_track_lanes(track_id, scope, lanes, exclusive),
+            Action::SetTrackLaneSplit {
+                track_id,
+                split,
+                all_tracks,
+            } => {
+                model.set_track_lane_split(track_id, split, all_tracks);
+            }
             Action::SetAb(side) => model.set_ab(side),
             Action::ToggleAb => model.toggle_ab(),
             Action::TogglePlayback => {
@@ -921,6 +949,7 @@ impl Action {
             | Action::SetFileSampleIxOffset { .. }
             | Action::SetTrackSampleIxOffset { .. }
             | Action::SetTrackHeight { .. }
+            | Action::SetTrackLaneSplit { .. }
             | Action::SetTracksHeight { .. } => {}
             // Avoid formatting payloads containing complete files or decoded audio buffers.
             Action::OpenFilesBytes(configs) => tracing::debug!(

@@ -1,9 +1,12 @@
 use crate::model::{
     config::{RULER_SLOT_WIDTH, VALUE_OVERVIEW_WIDTH},
-    track::HEADER_HEIGHT,
+    track::{HEADER_HEIGHT, Lanes},
 };
 
 const RESIZE_HANDLE_HEIGHT: f32 = 3.0;
+/// Height of the grab band on the line between the waveform and spectrogram lanes. It overlays
+/// both lanes, like the resize handle overlays the track's bottom edge.
+pub(super) const LANE_DIVIDER_HEIGHT: f32 = 5.0;
 
 /// The shared horizontal split between a track's sidebar and its waveform content.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,9 +34,9 @@ impl TrackColumns {
 
 /// All fixed geometry for one track.
 ///
-/// Component renderers should treat these rectangles as authoritative. The resize handle is the
-/// only intentional overlap: it sits over the bottom edge of the track without reducing the
-/// waveform or sidebar body height.
+/// Component renderers should treat these rectangles as authoritative. The resize handle and
+/// the lane divider are the only intentional overlaps: they sit over the track's bottom edge and
+/// over the line between the lanes, without reducing the lanes or the sidebar body.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct TrackLayout {
     pub track: egui::Rect,
@@ -43,14 +46,20 @@ pub(super) struct TrackLayout {
     pub sidebar_header_controls: egui::Rect,
     /// First line of the sidebar body, left of the rulers (offset controls).
     pub offset_controls: egui::Rect,
-    /// Ruler-aligned header slot shared by the reset and auto-fit Y buttons.
+    /// Ruler-aligned header slot shared by the reset and auto-fit Y buttons (waveform shown).
     pub y_zoom_controls: Option<egui::Rect>,
     pub stats_viewport: egui::Rect,
+    /// The value overview and rulers sit beside the waveform lane, when it is shown.
     pub value_overview: Option<egui::Rect>,
     pub db_ruler: Option<egui::Rect>,
     pub amplitude_ruler: Option<egui::Rect>,
     pub waveform_header: egui::Rect,
-    pub waveform_canvas: egui::Rect,
+    /// The content below the header: all lanes.
+    pub content_body: egui::Rect,
+    pub waveform_canvas: Option<egui::Rect>,
+    pub spectrogram_canvas: Option<egui::Rect>,
+    /// Grab band on the line between the lanes, with both shown.
+    pub lane_divider: Option<egui::Rect>,
     pub resize_handle: egui::Rect,
 }
 
@@ -60,11 +69,37 @@ impl TrackLayout {
         sidebar_width: f32,
         show_amplitude_ruler: bool,
         show_db_ruler: bool,
+        lanes: Lanes,
+        lane_split: f32,
     ) -> Self {
         let track = non_negative_rect(track);
         let columns = TrackColumns::new(track, sidebar_width);
         let header_height = HEADER_HEIGHT.min(track.height());
         let body_top = track.top() + header_height;
+
+        let content_body = egui::Rect::from_min_max(
+            egui::pos2(columns.content.left(), body_top),
+            columns.content.right_bottom(),
+        );
+        let (waveform_canvas, spectrogram_canvas, lane_divider) = match lanes {
+            Lanes::Waveform => (Some(content_body), None, None),
+            Lanes::Spectrogram => (None, Some(content_body), None),
+            Lanes::Both => {
+                let split_y =
+                    content_body.top() + content_body.height() * Lanes::clamp_split(lane_split);
+                let mut waveform = content_body;
+                waveform.max.y = split_y;
+                let mut spectrogram = content_body;
+                spectrogram.min.y = split_y;
+                let half = (LANE_DIVIDER_HEIGHT / 2.0).min(content_body.height() / 2.0);
+                let divider = egui::Rect::from_x_y_ranges(
+                    content_body.x_range(),
+                    (split_y - half).max(content_body.top())
+                        ..=(split_y + half).min(content_body.bottom()),
+                );
+                (Some(waveform), Some(spectrogram), Some(divider))
+            }
+        };
 
         let sidebar_header = egui::Rect::from_min_max(
             columns.sidebar.min,
@@ -76,7 +111,8 @@ impl TrackLayout {
         );
 
         // Rulers are assigned from the waveform edge leftward. Amplitude remains right-most,
-        // matching the existing per-track presentation.
+        // matching the existing per-track presentation. The slots are kept without the waveform
+        // lane, so the stats keep their width.
         let mut ruler_cursor_x = sidebar_body.right();
         let amplitude_ruler = show_amplitude_ruler
             .then(|| take_ruler_slot(sidebar_body, &mut ruler_cursor_x))
@@ -87,11 +123,29 @@ impl TrackLayout {
 
         let value_overview = (amplitude_ruler.is_some() || db_ruler.is_some())
             .then(|| take_slot(sidebar_body, &mut ruler_cursor_x, VALUE_OVERVIEW_WIDTH))
-            .flatten()
+            .flatten();
+
+        // Beside the waveform lane only: its value rulers and overview.
+        let beside_waveform = |slot: Option<egui::Rect>| {
+            let waveform = waveform_canvas?;
+            let slot = slot?;
+            Some(egui::Rect::from_x_y_ranges(
+                slot.x_range(),
+                waveform.y_range(),
+            ))
+        };
+        let amplitude_ruler = beside_waveform(amplitude_ruler);
+        let db_ruler = beside_waveform(db_ruler);
+        let value_overview = beside_waveform(value_overview)
             .map(|mut rect| {
-                // The track-height handle overlays the bottom of the body. Keep value
-                // edge resizing outside that interaction band.
-                rect.max.y = (rect.bottom() - RESIZE_HANDLE_HEIGHT).max(rect.top());
+                // The track-height handle overlays the bottom of the body, the lane divider the
+                // bottom of the waveform lane. Keep value edge resizing outside those bands.
+                let band = if lane_divider.is_some() {
+                    LANE_DIVIDER_HEIGHT / 2.0
+                } else {
+                    RESIZE_HANDLE_HEIGHT
+                };
+                rect.max.y = (rect.bottom() - band).max(rect.top());
                 rect
             })
             .filter(|rect| rect.is_positive());
@@ -105,12 +159,14 @@ impl TrackLayout {
         );
 
         let rightmost_ruler = amplitude_ruler.or(db_ruler);
-        let y_zoom_controls = rightmost_ruler.map(|ruler| {
-            egui::Rect::from_min_max(
-                egui::pos2(ruler.left(), sidebar_header.top()),
-                egui::pos2(ruler.right(), sidebar_header.bottom()),
-            )
-        });
+        let y_zoom_controls = rightmost_ruler
+            .filter(|_| waveform_canvas.is_some())
+            .map(|ruler| {
+                egui::Rect::from_min_max(
+                    egui::pos2(ruler.left(), sidebar_header.top()),
+                    egui::pos2(ruler.right(), sidebar_header.bottom()),
+                )
+            });
         // The track panel: the column left of the value overview and rulers, over the whole
         // track height. Its top line holds the track controls.
         let sidebar_header_controls = egui::Rect::from_min_max(
@@ -121,10 +177,6 @@ impl TrackLayout {
         let waveform_header = egui::Rect::from_min_max(
             columns.content.min,
             egui::pos2(columns.content.right(), body_top),
-        );
-        let waveform_canvas = egui::Rect::from_min_max(
-            egui::pos2(columns.content.left(), body_top),
-            columns.content.right_bottom(),
         );
 
         let resize_height = RESIZE_HANDLE_HEIGHT.min(track.height());
@@ -144,7 +196,10 @@ impl TrackLayout {
             db_ruler,
             amplitude_ruler,
             waveform_header,
+            content_body,
             waveform_canvas,
+            spectrogram_canvas,
+            lane_divider,
             resize_handle,
         }
     }
@@ -198,7 +253,14 @@ mod tests {
 
     #[test]
     fn both_rulers_are_right_aligned_with_amplitude_rightmost() {
-        let layout = TrackLayout::new(rect(500.0, 100.0), 250.0, true, true);
+        let layout = TrackLayout::new(
+            rect(500.0, 100.0),
+            250.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
         let amplitude = layout.amplitude_ruler.unwrap();
         let db = layout.db_ruler.unwrap();
 
@@ -224,7 +286,14 @@ mod tests {
     #[test]
     fn one_ruler_occupies_the_rightmost_sidebar_slot() {
         for (show_amplitude, show_db) in [(true, false), (false, true)] {
-            let layout = TrackLayout::new(rect(500.0, 100.0), 250.0, show_amplitude, show_db);
+            let layout = TrackLayout::new(
+                rect(500.0, 100.0),
+                250.0,
+                show_amplitude,
+                show_db,
+                Lanes::Waveform,
+                Lanes::DEFAULT_SPLIT,
+            );
             let ruler = layout.amplitude_ruler.or(layout.db_ruler).unwrap();
 
             assert_eq!(ruler.width(), RULER_SLOT_WIDTH);
@@ -241,7 +310,14 @@ mod tests {
 
     #[test]
     fn no_rulers_gives_the_stats_viewport_the_full_sidebar_body() {
-        let layout = TrackLayout::new(rect(500.0, 100.0), 250.0, false, false);
+        let layout = TrackLayout::new(
+            rect(500.0, 100.0),
+            250.0,
+            false,
+            false,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.stats_viewport.left(), layout.columns.sidebar.left());
         assert_eq!(
@@ -256,7 +332,14 @@ mod tests {
     #[test]
     fn compact_track_keeps_all_vertical_geometry_inside_track() {
         let track = rect(500.0, 25.0);
-        let layout = TrackLayout::new(track, 250.0, true, false);
+        let layout = TrackLayout::new(
+            track,
+            250.0,
+            true,
+            false,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         for component in [
             layout.sidebar_header_controls,
@@ -264,13 +347,13 @@ mod tests {
             layout.stats_viewport,
             layout.amplitude_ruler.unwrap(),
             layout.waveform_header,
-            layout.waveform_canvas,
+            layout.content_body,
             layout.resize_handle,
         ] {
             assert!(track.contains_rect(component));
         }
         assert_eq!(layout.waveform_header.height(), HEADER_HEIGHT);
-        assert_eq!(layout.waveform_canvas.height(), 25.0 - HEADER_HEIGHT);
+        assert_eq!(layout.content_body.height(), 25.0 - HEADER_HEIGHT);
         // This body is entirely occupied by the track-height handle.
         assert!(layout.value_overview.is_none());
     }
@@ -279,10 +362,17 @@ mod tests {
     fn compact_body_heights_are_preserved_exactly() {
         for body_height in [10.0, 25.0] {
             let track = rect(500.0, HEADER_HEIGHT + body_height);
-            let layout = TrackLayout::new(track, 250.0, true, true);
+            let layout = TrackLayout::new(
+                track,
+                250.0,
+                true,
+                true,
+                Lanes::Waveform,
+                Lanes::DEFAULT_SPLIT,
+            );
 
             assert_eq!(layout.waveform_header.height(), HEADER_HEIGHT);
-            assert_eq!(layout.waveform_canvas.height(), body_height);
+            assert_eq!(layout.content_body.height(), body_height);
             assert_eq!(
                 layout.offset_controls.height() + layout.stats_viewport.height(),
                 body_height
@@ -298,7 +388,14 @@ mod tests {
 
     #[test]
     fn header_and_body_regions_share_boundaries_without_gaps() {
-        let layout = TrackLayout::new(rect(500.0, 100.0), 250.0, true, true);
+        let layout = TrackLayout::new(
+            rect(500.0, 100.0),
+            250.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
         let body_top = layout.track.top() + HEADER_HEIGHT;
 
         assert_eq!(layout.sidebar_header_controls.top(), layout.track.top());
@@ -314,13 +411,20 @@ mod tests {
         assert_eq!(layout.amplitude_ruler.unwrap().top(), body_top);
         assert_eq!(layout.db_ruler.unwrap().top(), body_top);
         assert_eq!(layout.waveform_header.bottom(), body_top);
-        assert_eq!(layout.waveform_canvas.top(), body_top);
-        assert_eq!(layout.waveform_canvas.bottom(), layout.track.bottom());
+        assert_eq!(layout.content_body.top(), body_top);
+        assert_eq!(layout.content_body.bottom(), layout.track.bottom());
     }
 
     #[test]
     fn narrow_sidebar_clamps_ruler_slots_without_negative_rectangles() {
-        let layout = TrackLayout::new(rect(100.0, 50.0), 50.0, true, true);
+        let layout = TrackLayout::new(
+            rect(100.0, 50.0),
+            50.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.amplitude_ruler.unwrap().width(), 50.0);
         assert!(layout.db_ruler.is_none());
@@ -332,10 +436,17 @@ mod tests {
     #[test]
     fn header_consumes_a_track_shorter_than_header_height_without_overflow() {
         let track = rect(100.0, 10.0);
-        let layout = TrackLayout::new(track, 50.0, true, true);
+        let layout = TrackLayout::new(
+            track,
+            50.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.waveform_header.height(), 10.0);
-        assert_eq!(layout.waveform_canvas.height(), 0.0);
+        assert_eq!(layout.content_body.height(), 0.0);
         assert_eq!(layout.stats_viewport.height(), 0.0);
         assert!(layout.amplitude_ruler.is_none());
         assert!(layout.db_ruler.is_none());
@@ -345,12 +456,19 @@ mod tests {
     #[test]
     fn narrow_window_can_collapse_waveform_content_to_zero_width() {
         let track = rect(120.0, 60.0);
-        let layout = TrackLayout::new(track, 250.0, true, true);
+        let layout = TrackLayout::new(
+            track,
+            250.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.columns.sidebar.width(), track.width());
         assert_eq!(layout.columns.content.width(), 0.0);
         assert_eq!(layout.waveform_header.width(), 0.0);
-        assert_eq!(layout.waveform_canvas.width(), 0.0);
+        assert_eq!(layout.content_body.width(), 0.0);
         assert_eq!(layout.amplitude_ruler.unwrap().width(), RULER_SLOT_WIDTH);
         assert_eq!(layout.db_ruler.unwrap().width(), 40.0);
         assert_eq!(layout.stats_viewport.width(), 0.0);
@@ -362,14 +480,21 @@ mod tests {
             [(false, false), (true, false), (false, true), (true, true)]
         {
             let track = rect(500.0, HEADER_HEIGHT + 10.0);
-            let layout = TrackLayout::new(track, 250.0, show_amplitude, show_db);
+            let layout = TrackLayout::new(
+                track,
+                250.0,
+                show_amplitude,
+                show_db,
+                Lanes::Waveform,
+                Lanes::DEFAULT_SPLIT,
+            );
             let mut regions = vec![
                 layout.columns.sidebar,
                 layout.columns.content,
                 layout.sidebar_header_controls,
                 layout.stats_viewport,
                 layout.waveform_header,
-                layout.waveform_canvas,
+                layout.content_body,
                 layout.resize_handle,
             ];
             regions.extend(layout.y_zoom_controls);
@@ -393,7 +518,14 @@ mod tests {
         let sidebar_width = 250.0;
 
         let top_columns = TrackColumns::new(top_row, sidebar_width);
-        let track_layout = TrackLayout::new(track, sidebar_width, true, true);
+        let track_layout = TrackLayout::new(
+            track,
+            sidebar_width,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(
             top_columns.sidebar.left(),
@@ -415,7 +547,14 @@ mod tests {
 
     #[test]
     fn negative_sidebar_width_collapses_sidebar_and_leaves_content_available() {
-        let layout = TrackLayout::new(rect(100.0, 50.0), -20.0, true, true);
+        let layout = TrackLayout::new(
+            rect(100.0, 50.0),
+            -20.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.columns.sidebar.width(), 0.0);
         assert_eq!(layout.columns.content.width(), 100.0);
@@ -427,12 +566,19 @@ mod tests {
     #[test]
     fn inverted_input_rect_is_collapsed_before_deriving_regions() {
         let inverted = egui::Rect::from_min_max(egui::pos2(20.0, 30.0), egui::pos2(10.0, 15.0));
-        let layout = TrackLayout::new(inverted, 10.0, true, true);
+        let layout = TrackLayout::new(
+            inverted,
+            10.0,
+            true,
+            true,
+            Lanes::Waveform,
+            Lanes::DEFAULT_SPLIT,
+        );
 
         assert_eq!(layout.track.width(), 0.0);
         assert_eq!(layout.track.height(), 0.0);
         assert_eq!(layout.waveform_header.size(), egui::Vec2::ZERO);
-        assert_eq!(layout.waveform_canvas.size(), egui::Vec2::ZERO);
+        assert_eq!(layout.content_body.size(), egui::Vec2::ZERO);
         assert_eq!(layout.resize_handle.size(), egui::Vec2::ZERO);
     }
 
@@ -442,5 +588,58 @@ mod tests {
 
         assert_eq!(columns.sidebar.width(), 0.0);
         assert_eq!(columns.content.width(), 100.0);
+    }
+
+    #[test]
+    fn both_lanes_split_the_body_with_the_waveform_on_top() {
+        let track = rect(500.0, HEADER_HEIGHT + 100.0);
+        let layout = TrackLayout::new(track, 250.0, true, true, Lanes::Both, 0.3);
+        let waveform = layout.waveform_canvas.unwrap();
+        let spectrogram = layout.spectrogram_canvas.unwrap();
+
+        assert_eq!(waveform.top(), layout.content_body.top());
+        assert_eq!(waveform.height(), 30.0);
+        assert_eq!(spectrogram.top(), waveform.bottom());
+        assert_eq!(spectrogram.bottom(), layout.content_body.bottom());
+        assert_eq!(waveform.x_range(), layout.content_body.x_range());
+        let divider = layout.lane_divider.unwrap();
+        assert_eq!(divider.center().y, waveform.bottom());
+        assert_eq!(divider.height(), LANE_DIVIDER_HEIGHT);
+
+        // The value rulers and overview stay beside the waveform lane, the stats take the body.
+        assert_eq!(
+            layout.amplitude_ruler.unwrap().y_range(),
+            waveform.y_range()
+        );
+        assert_eq!(layout.db_ruler.unwrap().y_range(), waveform.y_range());
+        assert!(layout.value_overview.unwrap().bottom() <= divider.top());
+        assert_eq!(layout.stats_viewport.bottom(), track.bottom());
+        assert!(layout.y_zoom_controls.is_some());
+    }
+
+    #[test]
+    fn spectrogram_only_drops_the_value_rulers_but_keeps_their_room() {
+        let track = rect(500.0, 100.0);
+        let waveform = TrackLayout::new(track, 250.0, true, true, Lanes::Waveform, 0.5);
+        let layout = TrackLayout::new(track, 250.0, true, true, Lanes::Spectrogram, 0.5);
+
+        assert!(layout.waveform_canvas.is_none());
+        assert_eq!(layout.spectrogram_canvas, Some(layout.content_body));
+        assert!(layout.lane_divider.is_none());
+        assert!(layout.amplitude_ruler.is_none());
+        assert!(layout.db_ruler.is_none());
+        assert!(layout.value_overview.is_none());
+        assert!(layout.y_zoom_controls.is_none());
+        assert_eq!(layout.stats_viewport, waveform.stats_viewport);
+    }
+
+    #[test]
+    fn split_is_clamped_in_the_layout() {
+        let track = rect(500.0, HEADER_HEIGHT + 100.0);
+        let layout = TrackLayout::new(track, 250.0, true, true, Lanes::Both, 1.0);
+        assert_eq!(
+            layout.spectrogram_canvas.unwrap().height(),
+            100.0 * Lanes::MIN_SPLIT
+        );
     }
 }

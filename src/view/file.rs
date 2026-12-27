@@ -108,11 +108,16 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model) {
                     {
                         model.actions.push(Action::SetFileColor { file_id: row.file_id, color });
                     }
-                    // ◎ M S right-aligned; the title takes the rest.
+                    // ◎ M S and the lanes tag right-aligned; the title takes the rest.
                     let drag = ui
                         .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 3.0;
                             super::mute_solo::buttons(
+                                ui,
+                                model,
+                                super::mute_solo::Target::File(row.file_id),
+                            );
+                            super::mute_solo::lanes_tag(
                                 ui,
                                 model,
                                 super::mute_solo::Target::File(row.file_id),

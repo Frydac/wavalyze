@@ -15,6 +15,7 @@ use crate::{
 use anyhow::Result;
 
 mod block_grid;
+mod canvas;
 mod drag_drop;
 mod hover;
 pub(crate) mod playhead;
@@ -307,11 +308,17 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId) -> Result<()>
 
     // crate::view::util::debug_rect_text(ui, track_rect, egui::Color32::RED, "track_rect");
 
+    let (lanes, lane_split) = model.tracks.get_track(track_id).map_or(
+        (track::Lanes::default(), track::Lanes::DEFAULT_SPLIT),
+        |track| (track.lanes, track.lane_split),
+    );
     let layout = TrackLayout::new(
         track_rect,
         sidebar_width,
         model.user_config.show_amplitude_ruler,
         model.user_config.show_db_ruler,
+        lanes,
+        lane_split,
     );
 
     // Components render into geometry derived from `track_rect`; their intrinsic sizes no longer
@@ -341,20 +348,42 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId) -> Result<()>
     );
     let _ = ui_header(&mut header_ui, model, track_id, layout.waveform_header);
 
-    let mut waveform_ui = component_ui(
-        &mut track_ui,
-        track_id,
-        "waveform_canvas",
-        layout.waveform_canvas,
-        egui::Layout::top_down(egui::Align::Min),
-    );
-    let _ = waveform::ui_waveform_canvas(
-        &mut waveform_ui,
-        model,
-        track_id,
-        layout.waveform_canvas,
-        &theme_colors,
-    );
+    for (lane, rect, component) in [
+        (
+            track::Lane::Waveform,
+            layout.waveform_canvas,
+            "waveform_canvas",
+        ),
+        (
+            track::Lane::Spectrogram,
+            layout.spectrogram_canvas,
+            "spectrogram_canvas",
+        ),
+    ] {
+        let Some(rect) = rect else {
+            continue;
+        };
+        let mut lane_ui = component_ui(
+            &mut track_ui,
+            track_id,
+            component,
+            rect,
+            egui::Layout::top_down(egui::Align::Min),
+        );
+        let top = rect.top() == layout.content_body.top();
+        let _ = canvas::ui_lane(
+            &mut lane_ui,
+            model,
+            track_id,
+            lane,
+            rect,
+            top,
+            &theme_colors,
+        );
+    }
+    if let Some(divider) = layout.lane_divider {
+        ui_lane_divider(&mut track_ui, model, track_id, divider, layout.content_body);
+    }
 
     let mut resize_ui = component_ui(
         &mut track_ui,
@@ -391,6 +420,54 @@ pub fn ui(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId) -> Result<()>
     drag_drop::handle_track_drop(&mut track_ui, model, track_id, track_rect);
 
     Ok(())
+}
+
+/// The line between the waveform and spectrogram lanes: drag it to share the height
+/// differently, double-click for half and half. With Shift, all other tracks get this
+/// track's waveform height.
+fn ui_lane_divider(
+    ui: &mut egui::Ui,
+    model: &mut Model,
+    track_id: TrackId,
+    rect: egui::Rect,
+    body: egui::Rect,
+) {
+    let response = ui
+        .interact(
+            rect,
+            ui.id().with(("lane_divider", track_id)),
+            egui::Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_text(
+            "• Drag: waveform and spectrogram heights\n\
+             • Double-click: half and half\n\
+             • With Shift: all tracks get this waveform height",
+        );
+    let y = super::util::rpc(ui, rect.center()).y;
+    let stroke = if response.hovered() || response.dragged() {
+        ui.visuals().widgets.hovered.fg_stroke
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    ui.painter().hline(rect.x_range(), y, stroke);
+    let all_tracks = ui.input(|i| i.modifiers.shift);
+    if response.double_clicked() {
+        model.actions.push(Action::SetTrackLaneSplit {
+            track_id,
+            split: track::Lanes::DEFAULT_SPLIT,
+            all_tracks,
+        });
+    } else if response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+        && body.height() > 0.0
+    {
+        model.actions.push(Action::SetTrackLaneSplit {
+            track_id,
+            split: (pointer.y - body.top()) / body.height(),
+            all_tracks,
+        });
+    }
 }
 
 fn component_ui(
@@ -517,7 +594,7 @@ fn ui_offset_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, r
     }
 }
 
-/// A/B tag and ◎ M S, right-aligned on the top line of the track panel.
+/// Lanes tag, A/B tag and ◎ M S, right-aligned on the top line of the track panel.
 fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {
     let mut ui = component_ui(
         ui,
@@ -529,6 +606,7 @@ fn ui_mute_solo(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: e
     ui.spacing_mut().item_spacing = egui::Vec2::new(3.0, 3.0);
     super::mute_solo::buttons(&mut ui, model, super::mute_solo::Target::Track(track_id));
     super::mute_solo::ab_tag(&mut ui, model, super::mute_solo::Target::Track(track_id));
+    super::mute_solo::lanes_tag(&mut ui, model, super::mute_solo::Target::Track(track_id));
 }
 
 fn ui_y_zoom_controls(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, rect: egui::Rect) {

@@ -25,6 +25,12 @@ pub fn min_total_height(track_config: &TrackConfig) -> f32 {
     track_config.min_height + HEADER_HEIGHT
 }
 
+/// Height of the lanes (below the header) of a track `track_height` high.
+pub fn lanes_height(track_height: f32) -> f32 {
+    let track_height = track_height.max(0.0);
+    track_height - HEADER_HEIGHT.min(track_height)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackMetaData {
     File(wav::file::File, wav::ChIx),
@@ -76,6 +82,58 @@ pub struct Track {
     pub gain_db: f32,
     /// Draw a vertical guide at the peak index from the most recently computed statistics.
     pub show_peak_marker: bool,
+    /// Which lanes show under the header. Not saved.
+    pub lanes: Lanes,
+    /// With both lanes: the waveform's share of the height below the header, see
+    /// [`Lanes::clamp_split`]. Not saved.
+    pub lane_split: f32,
+}
+
+/// Which lanes a track shows under its header; with both, the waveform is on top. Both lanes
+/// share the time axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Lanes {
+    #[default]
+    Waveform,
+    Both,
+    Spectrogram,
+}
+
+/// One lane of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Waveform,
+    Spectrogram,
+}
+
+impl Lanes {
+    pub const DEFAULT_SPLIT: f32 = 0.5;
+    /// The smallest share either lane keeps with both shown.
+    pub const MIN_SPLIT: f32 = 0.1;
+
+    /// The tag's cycle: Waveform -> Both -> Spectrogram -> Waveform.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Waveform => Self::Both,
+            Self::Both => Self::Spectrogram,
+            Self::Spectrogram => Self::Waveform,
+        }
+    }
+
+    pub fn shows(self, lane: Lane) -> bool {
+        match lane {
+            Lane::Waveform => self != Self::Spectrogram,
+            Lane::Spectrogram => self != Self::Waveform,
+        }
+    }
+
+    pub fn clamp_split(split: f32) -> f32 {
+        if split.is_nan() {
+            Self::DEFAULT_SPLIT
+        } else {
+            split.clamp(Self::MIN_SPLIT, 1.0 - Self::MIN_SPLIT)
+        }
+    }
 }
 
 /// A per-track playback switch, toggled by the ◎ M S buttons and shortcuts.
@@ -131,6 +189,8 @@ impl Track {
             ab: None,
             gain_db: 0.0,
             show_peak_marker: false,
+            lanes: Lanes::default(),
+            lane_split: Lanes::DEFAULT_SPLIT,
         })
     }
 

@@ -46,8 +46,10 @@ pub fn handle_click(ui: &egui::Ui, model: &mut Model, response: &egui::Response)
     model.actions.push(Action::SetPlayCursor(seconds));
 }
 
-pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
-    draw_loop(ui, model, rect);
+/// The loop region, play cursor and playhead over one lane; `loop_bar`: also the loop region's
+/// bar along its top (the track's top lane).
+pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect, loop_bar: bool) {
+    draw_loop(ui, model, rect, loop_bar);
     draw_line(
         ui,
         model,
@@ -61,8 +63,8 @@ pub fn draw(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
     }
 }
 
-/// The loop region as a bar along the top of the waveform, with lines at its edges.
-fn draw_loop(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
+/// The loop region as a bar along the top of the lane (with `bar`), with lines at its edges.
+fn draw_loop(ui: &egui::Ui, model: &Model, rect: egui::Rect, bar: bool) {
     let Some(region) = &model.transport.loop_region else {
         return;
     };
@@ -71,12 +73,12 @@ fn draw_loop(ui: &egui::Ui, model: &Model, rect: egui::Rect) {
     let left = camera.time_to_screen_x(region.start, screen);
     let right = camera.time_to_screen_x(region.end, screen);
     let color = loop_color(model.transport.looping);
-    let bar = egui::Rect::from_x_y_ranges(
+    let bar_rect = egui::Rect::from_x_y_ranges(
         left.max(rect.left())..=right.min(rect.right()),
         rect.top()..=(rect.top() + LOOP_BAR_HEIGHT).min(rect.bottom()),
     );
-    if bar.width() > 0.0 {
-        ui.painter().rect_filled(bar, 0.0, color);
+    if bar && bar_rect.width() > 0.0 {
+        ui.painter().rect_filled(bar_rect, 0.0, color);
     }
     for x in [left, right] {
         if rect.x_range().contains(x) {

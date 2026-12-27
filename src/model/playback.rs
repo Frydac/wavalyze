@@ -86,7 +86,7 @@ impl Model {
     }
 
     /// The tracks `scope` reaches from `track_id` (a track without a file: its group).
-    fn flag_targets(&self, track_id: TrackId, scope: FlagScope) -> Vec<TrackId> {
+    pub(crate) fn flag_targets(&self, track_id: TrackId, scope: FlagScope) -> Vec<TrackId> {
         let file = || {
             self.get_file_channel_for_track(track_id)
                 .map(|(file, _)| file)
