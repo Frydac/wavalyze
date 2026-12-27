@@ -49,6 +49,17 @@ impl Settings {
             .next_power_of_two()
     }
 
+    /// Whether `self` and `other` differ at most in the dB floor and ceiling, so an image made
+    /// with one can be recolored for the other without computing it again.
+    pub fn same_levels(&self, other: &Settings) -> bool {
+        let colorless = |s: &Settings| Settings {
+            db_floor: 0.0,
+            db_ceiling: 0.0,
+            ..*s
+        };
+        colorless(self) == colorless(other)
+    }
+
     /// Position of `db` between floor (0) and ceiling (1), clamped.
     pub fn db_fraction(&self, db: f32) -> f32 {
         let span = self.db_ceiling - self.db_floor;
@@ -220,16 +231,20 @@ pub fn render(buffer: &BufferE, request: &Request) -> Image {
             db[row * columns + column] = level;
         }
     }
-    let pixels = db
-        .iter()
-        .map(|&level| magma::color(request.settings.db_fraction(level)))
-        .collect();
+    let pixels = colors(&db, &request.settings);
     Image {
         columns,
         rows,
         pixels,
         db,
     }
+}
+
+/// The colors of `db` levels between the settings' floor and ceiling.
+pub fn colors(db: &[f32], settings: &Settings) -> Vec<egui::Color32> {
+    db.iter()
+        .map(|&level| magma::color(settings.db_fraction(level)))
+        .collect()
 }
 
 #[cfg(test)]

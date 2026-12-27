@@ -293,6 +293,9 @@ impl View {
                                     self.downmix_window.open = true;
                                 }
                             }
+                            config::SettingsTab::Spectrogram => {
+                                config::show_spectrogram(ui, &mut config)
+                            }
                             config::SettingsTab::Shortcuts => {
                                 config::show_shortcuts(ui, &mut config)
                             }

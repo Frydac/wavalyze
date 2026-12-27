@@ -2,7 +2,10 @@
 //! shows, plus the request the worker is busy with. At most one request per lane is in flight;
 //! the view asks again each frame, so the newest wins once the worker is free.
 
-use crate::audio::{manager::BufferId, spectrogram::Request};
+use crate::audio::{
+    manager::BufferId,
+    spectrogram::{Request, Settings, colors},
+};
 
 /// What a lane shows: a request on a buffer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +58,24 @@ impl Spectrogram {
 
     pub(crate) fn mark_sent(&mut self, key: Key) {
         self.in_flight = Some(key);
+    }
+
+    /// Recolor the shown image for `settings` when they differ from its own only in the dB
+    /// floor and ceiling: the levels are kept, so no new FFT is needed. Returns whether it did.
+    pub(crate) fn recolor(&mut self, settings: &Settings) -> bool {
+        let Some(shown) = &mut self.shown else {
+            return false;
+        };
+        let own = &mut shown.key.request.settings;
+        if own == settings || !own.same_levels(settings) {
+            return false;
+        }
+        *own = *settings;
+        shown.texture.set(
+            egui::ColorImage::new([shown.columns, shown.rows], colors(&shown.db, settings)),
+            egui::TextureOptions::LINEAR,
+        );
+        true
     }
 
     /// The worker finished `key`; keep `shown` unless it was for another buffer by now.

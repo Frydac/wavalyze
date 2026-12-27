@@ -62,6 +62,8 @@ impl Model {
         let Some(track) = self.tracks.get_track_mut(track_id) else {
             return;
         };
+        // A new floor or ceiling only recolors; the FFT stays.
+        track.spectrogram.recolor(&key.request.settings);
         if !track.spectrogram.should_send(&key) {
             return;
         }
@@ -194,5 +196,37 @@ mod tests {
         // Shown already: nothing to do.
         model.want_spectrogram(id, newest);
         assert_eq!(model.spectrograms.in_flight(), 0);
+    }
+
+    #[test]
+    fn a_new_floor_or_ceiling_recolors_without_a_new_fft() {
+        let mut model = Model::default();
+        let path = write_test_wav("new_floor_recolors", 1);
+        model.load_wav(&wav::ReadConfig::new(path)).unwrap();
+        let id = model.tracks.tracks_order[0];
+        let ctx = egui::Context::default();
+        let first = key(&model, id, 10);
+        model.want_spectrogram(id, first);
+        drain_all(&mut model, &ctx);
+
+        let mut recolored = first;
+        recolored.request.settings.db_floor = -60.0;
+        model.want_spectrogram(id, recolored);
+        assert_eq!(model.spectrograms.in_flight(), 0);
+        let shown = model
+            .tracks
+            .get_track(id)
+            .unwrap()
+            .spectrogram
+            .shown()
+            .unwrap();
+        assert_eq!(shown.key, recolored);
+
+        // Another FFT size needs a new image.
+        let mut resized = recolored;
+        resized.request.settings.fft_size = 512;
+        model.want_spectrogram(id, resized);
+        assert_eq!(model.spectrograms.in_flight(), 1);
+        drain_all(&mut model, &ctx);
     }
 }

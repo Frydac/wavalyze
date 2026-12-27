@@ -7,16 +7,23 @@ pub enum SettingsTab {
     #[default]
     General,
     Playback,
+    Spectrogram,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 3] = [Self::General, Self::Playback, Self::Shortcuts];
+    pub const ALL: [Self; 4] = [
+        Self::General,
+        Self::Playback,
+        Self::Spectrogram,
+        Self::Shortcuts,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Playback => "Playback",
+            Self::Spectrogram => "Spectrogram",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -421,6 +428,80 @@ fn seek_step_ui(ui: &mut egui::Ui, id: &str, step: &mut crate::playback::SeekSte
         "%: of the length of all files. samples: at the sample rate most visible tracks have.",
     );
 }
+
+pub fn show_spectrogram(ui: &mut egui::Ui, config: &mut model::Config) {
+    use crate::audio::{
+        spectrogram::{FrequencyScale, Settings},
+        stft::{self, Window},
+    };
+    section(ui, "Spectrogram", |ui| {
+        let settings = &mut config.spectrogram;
+        grid("spectrogram_grid", 2).show(ui, |ui| {
+            ui.label("FFT size")
+                .on_hover_text("Samples per column. Larger: finer in frequency, coarser in time.");
+            let sizes = std::iter::successors(Some(stft::MIN_SIZE), |size| Some(size * 2))
+                .take_while(|&size| size <= stft::MAX_SIZE);
+            let current = settings.fft_size();
+            egui::ComboBox::from_id_salt("spectrogram_fft_size")
+                .selected_text(current.to_string())
+                .show_ui(ui, |ui| {
+                    for size in sizes {
+                        ui.selectable_value(&mut settings.fft_size, size, size.to_string());
+                    }
+                });
+            ui.end_row();
+
+            ui.label("Window")
+                .on_hover_text("The window each column's samples are weighted with.");
+            egui::ComboBox::from_id_salt("spectrogram_window")
+                .selected_text(settings.window.label())
+                .show_ui(ui, |ui| {
+                    for window in Window::ALL {
+                        ui.selectable_value(&mut settings.window, window, window.label());
+                    }
+                });
+            ui.end_row();
+
+            ui.label("Frequency scale").on_hover_text(
+                "Log: 20 Hz at the bottom, every octave equally high. Linear: 0 Hz at the bottom.",
+            );
+            egui::ComboBox::from_id_salt("spectrogram_frequency_scale")
+                .selected_text(settings.frequency_scale.label())
+                .show_ui(ui, |ui| {
+                    for scale in [FrequencyScale::Log, FrequencyScale::Linear] {
+                        ui.selectable_value(&mut settings.frequency_scale, scale, scale.label());
+                    }
+                });
+            ui.end_row();
+
+            ui.label("dB floor")
+                .on_hover_text("The level shown darkest; anything lower looks the same.");
+            ui.add(
+                egui::DragValue::new(&mut settings.db_floor)
+                    .speed(0.5)
+                    .range(stft::MIN_DB..=settings.db_ceiling - 1.0)
+                    .suffix(" dBFS"),
+            );
+            ui.end_row();
+
+            ui.label("dB ceiling")
+                .on_hover_text("The level shown lightest; anything higher looks the same.");
+            ui.add(
+                egui::DragValue::new(&mut settings.db_ceiling)
+                    .speed(0.5)
+                    .range(settings.db_floor + 1.0..=MAX_DB_CEILING)
+                    .suffix(" dBFS"),
+            );
+            ui.end_row();
+        });
+        if ui.button("Reset spectrogram settings").clicked() {
+            *settings = Settings::default();
+        }
+    });
+}
+
+/// Highest dB ceiling: float files can go above full scale.
+const MAX_DB_CEILING: f32 = 24.0;
 
 pub fn show_shortcuts(ui: &mut egui::Ui, config: &mut model::Config) {
     section(ui, "Shortcuts", |ui| {
