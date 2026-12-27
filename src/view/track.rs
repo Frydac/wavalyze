@@ -27,6 +27,7 @@ mod spectrogram;
 mod value_overview;
 mod waveform;
 
+pub(crate) use hover::{TrackScrollAction, track_scroll_action};
 use layout::TrackLayout;
 
 /// Preformatted metadata for the track-header hover popup.

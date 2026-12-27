@@ -1,7 +1,10 @@
 //! The Spectrum window: one plot of level against frequency with a curve per track (the selected
 //! tracks, or else the visible ones) over the waveform selection, or else the visible range. The
 //! curves follow the selection; the method (average, average + max, whole range) is a setting.
-//! Frequency axis and dB range as in the spectrogram settings.
+//! Frequency axis and dB range as in the spectrogram settings, until zoomed.
+
+mod scroll_bar;
+mod zoom;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,9 +18,15 @@ use crate::{
         spectrogram::{Band, FrequencyScale, pixel_sources},
         spectrum::{MAX_WHOLE, Method, Spectrum},
     },
-    model::{Model, spectrum::Key, track::TrackId},
-    view::frequency_axis::{frequency_ticks, hz_readout, nice_step},
+    model::{Model, config::NavigationConfig, spectrum::Key, track::TrackId},
+    view::{
+        frequency_axis::{fixed, frequency_ticks, hz_readout, nice_step},
+        track::{TrackScrollAction, track_scroll_action},
+        util::zoom_delta_to_scroll_delta,
+    },
 };
+use scroll_bar::{Change, Direction};
+use zoom::{Axes, Zoom, zoomed_part};
 
 /// Curve colors, in track order (Tableau 10).
 const PALETTE: [Color32; 10] = [
@@ -33,11 +42,32 @@ const PALETTE: [Color32; 10] = [
     Color32::from_rgb(0xba, 0xb0, 0xac),
 ];
 
-/// Room around the plot for the axis labels.
+/// Room around the plot for the axis labels and the scroll bars.
 const LEFT: f32 = 40.0;
-const BOTTOM: f32 = 18.0;
+const BOTTOM: f32 = 20.0 + scroll_bar::THICKNESS;
 const TOP: f32 = 6.0;
-const RIGHT: f32 = 10.0;
+const RIGHT: f32 = 6.0 + scroll_bar::THICKNESS;
+
+/// A zoom rectangle narrower or lower than this leaves that axis as it is.
+const MIN_DRAG: f32 = 8.0;
+
+/// Ctrl+Q is egui's: it closes the window with the focus. Not mentioned on macOS, where the app
+/// menu's Cmd+Q quits everything.
+const CLOSE_HELP: &str = if cfg!(target_os = "macos") {
+    "Close the Spectrum window; pinned curves are kept"
+} else {
+    "Close the Spectrum window (Ctrl+Q); pinned curves are kept"
+};
+
+const ZOOM_HELP: &str = "Zoom and pan in the plot:
+
+• Drag: zoom to the rectangle (a flat or narrow one: only frequency or only level)
+• Ctrl+wheel: zoom frequency; Alt+Ctrl+wheel: zoom level
+• Shift+wheel: pan frequency; Alt+Shift+wheel: pan level
+• Right-drag: pan both
+• Scroll bars: drag to pan, drag an end to zoom, double-click to show all
+• Double-click: reset
+• Esc or right-click while dragging a rectangle: cancel it";
 
 /// A curve brought down to one level per pixel column, for one plot width and axis.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,10 +106,23 @@ pub struct SpectrumWindow {
     columns: HashMap<CurveId, Columns>,
     pins: Vec<Pin>,
     next_pin: u64,
+    zoom: Zoom,
+    zoom_drag: ZoomDrag,
     /// Counts the openings: each one gets its own viewport, as egui keeps a closed viewport's
     /// close request and would close a reopened one with the same id at once.
     openings: u64,
     was_open: bool,
+}
+
+/// A drag of a zoom rectangle.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum ZoomDrag {
+    #[default]
+    None,
+    /// Being dragged, from here.
+    From(Pos2),
+    /// Cancelled; nothing happens until the buttons are released.
+    Cancelled,
 }
 
 /// One curve to list and draw.
@@ -127,10 +170,8 @@ impl SpectrumWindow {
             egui::ViewportId::from_hash_of(("spectrum_window", self.openings)),
             builder,
             |ui, _class| {
-                let close = ui
-                    .ctx()
-                    .input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
-                if close {
+                // Not on Esc: that cancels a zoom rectangle, and is easily pressed once too often.
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
                     self.open = false;
                 }
                 egui::CentralPanel::default().show_inside(ui, |ui| self.contents(ui, model, true));
@@ -167,12 +208,7 @@ impl SpectrumWindow {
         let mut pin = false;
         egui::TopBottomPanel::top("spectrum_header").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                if own_window
-                    && ui
-                        .button("Close")
-                        .on_hover_text("Close the Spectrum window (Esc)")
-                        .clicked()
-                {
+                if own_window && ui.button("Close").on_hover_text(CLOSE_HELP).clicked() {
                     self.open = false;
                 }
                 let method = &mut config.spectrum.method;
@@ -196,6 +232,14 @@ impl SpectrumWindow {
                          other ranges or tracks.",
                     )
                     .clicked();
+                if ui
+                    .add_enabled(self.zoom.is_zoomed(), egui::Button::new("Reset zoom"))
+                    .on_hover_text("Show all frequencies and the dB range of the settings")
+                    .clicked()
+                {
+                    self.zoom = Zoom::default();
+                }
+                ui.label("ℹ").on_hover_text(ZOOM_HELP);
                 ui.add(
                     egui::Label::new(egui::RichText::new(describe(model, &tracks)).weak())
                         .truncate(),
@@ -342,7 +386,7 @@ impl SpectrumWindow {
 
     fn plot(&mut self, ui: &mut egui::Ui, model: &Model, curves: &[Curve]) {
         let size = ui.available_size().max(egui::vec2(300.0, 160.0));
-        let (outer, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let (outer, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let plot = Rect::from_min_max(
             outer.min + egui::vec2(LEFT, TOP),
             outer.max - egui::vec2(RIGHT, BOTTOM),
@@ -351,25 +395,24 @@ impl SpectrumWindow {
         painter.rect_filled(plot, 0.0, ui.visuals().extreme_bg_color);
 
         let settings = model.user_config.spectrogram;
-        let scale = settings.frequency_scale;
         let nyquist = curves
             .iter()
             .filter_map(|curve| curve.data.as_ref())
             .map(|(key, _)| key.request.sample_rate as f64 / 2.0)
             .fold(0.0, f64::max);
         let nyquist = if nyquist > 0.0 { nyquist } else { 24_000.0 };
-        let band = Band::full(scale, nyquist);
-        let y_of = |db: f32| plot.bottom() - settings.db_fraction(db) * plot.height();
+        let axes = self.zoom.axes(&settings, nyquist);
+        let zoom_rect = self.zoom_input(ui, &response, plot, &axes, &model.user_config.navigation);
+        let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
+        let axes = self.zoom.axes(&settings, nyquist);
+        self.scroll_bars(ui, outer, plot, &axes, accent);
+        let axes = self.zoom.axes(&settings, nyquist);
+        let (scale, band) = (axes.scale, axes.band);
+        let y_of = |db: f32| plot.top() + axes.db.y_of(db) * plot.height();
 
-        self.grid(
-            ui,
-            &painter,
-            plot,
-            scale,
-            band,
-            settings.db_floor,
-            settings.db_ceiling,
-        );
+        self.grid(ui, &painter, plot, &axes);
+        // Curves run out of a zoomed plot.
+        let curve_painter = painter.with_clip_rect(plot.intersect(painter.clip_rect()));
 
         let width = plot.width().round().max(1.0) as usize;
         let show_max = model.user_config.spectrum.method == Method::AverageMax;
@@ -390,9 +433,9 @@ impl SpectrumWindow {
             };
             let draw = |levels: &[f32], stroke: Stroke| {
                 if curve.pinned() {
-                    painter.extend(Shape::dashed_line(&points(levels), stroke, 6.0, 4.0));
+                    curve_painter.extend(Shape::dashed_line(&points(levels), stroke, 6.0, 4.0));
                 } else {
-                    painter.add(Shape::line(points(levels), stroke));
+                    curve_painter.add(Shape::line(points(levels), stroke));
                 }
             };
             if show_max && has_max(curve) {
@@ -404,13 +447,23 @@ impl SpectrumWindow {
             draw(&columns.average, Stroke::new(1.5, curve.color));
         }
 
+        if let Some(rect) = zoom_rect {
+            let colors = model.user_config.active_theme_colors(ui.visuals());
+            painter.rect(
+                rect,
+                0.0,
+                colors.waveform_selection_fill,
+                Stroke::new(1.0, colors.accent),
+                egui::epaint::StrokeKind::Inside,
+            );
+        }
+
         if let Some(pos) = response.hover_pos().filter(|pos| plot.contains(*pos)) {
             let column = ((pos.x - plot.left()) as usize).min(width - 1);
-            let x = 1.0 - (column as f64 + 0.5) / width as f64;
-            let hz = scale.hz_at(x, band);
-            let hz_per_point = (scale.hz_at(x - 0.5 / width as f64, band)
-                - scale.hz_at(x + 0.5 / width as f64, band))
-            .abs();
+            let x = (column as f64 + 0.5) / width as f64;
+            let hz = axes.hz_at(x);
+            let half = 0.5 / width as f64;
+            let hz_per_point = axes.hz_at(x + half) - axes.hz_at(x - half);
             painter.vline(
                 pos.x,
                 plot.y_range(),
@@ -442,24 +495,151 @@ impl SpectrumWindow {
         }
     }
 
-    /// The grid and axis labels: frequency ticks along the bottom, dB along the left.
-    #[allow(clippy::too_many_arguments)]
-    fn grid(
-        &self,
+    /// The scroll bars: frequency under the plot, level to the right of it.
+    fn scroll_bars(
+        &mut self,
         ui: &egui::Ui,
-        painter: &egui::Painter,
+        outer: Rect,
         plot: Rect,
-        scale: FrequencyScale,
-        band: Band,
-        floor: f32,
-        ceiling: f32,
+        axes: &Axes,
+        accent: Color32,
     ) {
+        let (all, shown, min_len) = axes.x_spans();
+        let bar = Rect::from_x_y_ranges(
+            plot.x_range(),
+            outer.bottom() - scroll_bar::THICKNESS..=outer.bottom(),
+        );
+        match scroll_bar::ui(ui, bar, Direction::Horizontal, all, shown, min_len, accent) {
+            Some(Change::Show(span)) => self.zoom.x_span(axes, span),
+            Some(Change::Reset) => self.zoom.reset_x(),
+            None => {}
+        }
+        let (all, shown, min_len) = axes.y_spans();
+        let bar = Rect::from_x_y_ranges(
+            plot.right() + 4.0..=plot.right() + 4.0 + scroll_bar::THICKNESS,
+            plot.y_range(),
+        );
+        match scroll_bar::ui(ui, bar, Direction::Vertical, all, shown, min_len, accent) {
+            Some(Change::Show(span)) => self.zoom.y_span(axes, span),
+            Some(Change::Reset) => self.zoom.reset_y(),
+            None => {}
+        }
+    }
+
+    /// Zoom and pan from the pointer over the plot, with the tracks' wheel modifiers. Returns
+    /// the zoom rectangle being dragged.
+    fn zoom_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        plot: Rect,
+        axes: &Axes,
+        navigation: &NavigationConfig,
+    ) -> Option<Rect> {
+        let fraction = |pos: Pos2| (pos - plot.min) / plot.size();
+        if response.double_clicked() {
+            self.zoom = Zoom::default();
+            self.zoom_drag = ZoomDrag::None;
+            return None;
+        }
+        // Before anything else: egui ends the drag itself on Esc, which is not a release.
+        let (cancel, any_down) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Escape) || i.pointer.secondary_pressed(),
+                i.pointer.any_down(),
+            )
+        });
+        match self.zoom_drag {
+            ZoomDrag::From(_) if cancel => {
+                self.zoom_drag = ZoomDrag::Cancelled;
+                return None;
+            }
+            ZoomDrag::Cancelled if any_down => return None,
+            ZoomDrag::Cancelled => self.zoom_drag = ZoomDrag::None,
+            _ => {}
+        }
+        if response.dragged_by(egui::PointerButton::Secondary) {
+            // The content follows the pointer.
+            let by = ui.input(|i| i.pointer.delta()) / plot.size();
+            self.zoom
+                .x_part(axes, f64::from(-by.x), f64::from(1.0 - by.x));
+            self.zoom.y_part(axes, -by.y, 1.0 - by.y);
+            return None;
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.zoom_drag = ui
+                .input(|i| i.pointer.press_origin())
+                .filter(|origin| plot.contains(*origin))
+                .map_or(ZoomDrag::None, ZoomDrag::From);
+        }
+        if let ZoomDrag::From(origin) = self.zoom_drag {
+            let current = ui.input(|i| i.pointer.latest_pos()).unwrap_or(origin);
+            let mut rect = Rect::from_two_pos(origin, plot.clamp(current));
+            let (zoom_x, zoom_y) = (rect.width() >= MIN_DRAG, rect.height() >= MIN_DRAG);
+            // Drawn as it will zoom: over the whole of an axis that stays as it is.
+            if !zoom_x {
+                rect = Rect::from_x_y_ranges(plot.x_range(), rect.y_range());
+            }
+            if !zoom_y {
+                rect = Rect::from_x_y_ranges(rect.x_range(), plot.y_range());
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                return (zoom_x || zoom_y).then_some(rect);
+            }
+            self.zoom_drag = ZoomDrag::None;
+            let (min, max) = (fraction(rect.min), fraction(rect.max));
+            if zoom_x {
+                self.zoom.x_part(axes, f64::from(min.x), f64::from(max.x));
+            }
+            if zoom_y {
+                self.zoom.y_part(axes, min.y, max.y);
+            }
+            return None;
+        }
+
+        let pos = response.hover_pos().filter(|pos| plot.contains(*pos))?;
+        let scroll_zoom_speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
+        let action = ui.input(|i| {
+            track_scroll_action(
+                i.modifiers,
+                i.smooth_scroll_delta,
+                zoom_delta_to_scroll_delta(i.zoom_delta(), scroll_zoom_speed),
+                pos,
+                navigation,
+            )
+        })?;
+        let at = fraction(pos);
+        match action {
+            TrackScrollAction::PanX { nr_pixels } => {
+                let by = f64::from(nr_pixels / plot.width());
+                self.zoom.x_part(axes, by, 1.0 + by);
+            }
+            TrackScrollAction::PanY { nr_pixels } => {
+                let by = nr_pixels / plot.height();
+                self.zoom.y_part(axes, -by, 1.0 - by);
+            }
+            TrackScrollAction::ZoomX { nr_pixels, .. } => {
+                if let Some((left, right)) = zoomed_part(nr_pixels, at.x, plot.width()) {
+                    self.zoom.x_part(axes, f64::from(left), f64::from(right));
+                }
+            }
+            TrackScrollAction::ZoomY { nr_pixels, .. } => {
+                if let Some((top, bottom)) = zoomed_part(nr_pixels, at.y, plot.height()) {
+                    self.zoom.y_part(axes, top, bottom);
+                }
+            }
+        }
+        None
+    }
+
+    /// The grid and axis labels: frequency ticks along the bottom, dB along the left.
+    fn grid(&self, ui: &egui::Ui, painter: &egui::Painter, plot: Rect, axes: &Axes) {
         let line = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
         let text = ui.visuals().weak_text_color();
         let font = FontId::proportional(11.0);
-        let x_of = |hz: f64| plot.left() + (1.0 - scale.y_of(hz, band)) as f32 * plot.width();
+        let x_of = |hz: f64| plot.left() + axes.x_of(hz) * plot.width();
         let mut free_from = f32::NEG_INFINITY;
-        for tick in frequency_ticks(scale, band, plot.width()) {
+        for tick in frequency_ticks(axes.scale, axes.band, plot.width()) {
             let x = x_of(tick.hz);
             let Some(label) = tick.label else {
                 painter.vline(
@@ -478,23 +658,20 @@ impl SpectrumWindow {
                 painter.galley(Pos2::new(left, plot.bottom() + 2.0), galley, text);
             }
         }
-        let span = ceiling - floor;
-        if span <= 0.0 {
-            return;
-        }
-        let step = nice_step(f64::from(span) * 24.0 / f64::from(plot.height().max(1.0))) as f32;
-        let mut db = (floor / step).ceil() * step;
-        while db <= ceiling {
-            let y = plot.bottom() - (db - floor) / span * plot.height();
+        let step = nice_step(f64::from(axes.db.span()) * 24.0 / f64::from(plot.height().max(1.0)));
+        let mut tick = (f64::from(axes.db.floor) / step).ceil();
+        while tick * step <= f64::from(axes.db.ceiling) {
+            let db = tick * step;
+            let y = plot.top() + axes.db.y_of(db as f32) * plot.height();
             painter.hline(plot.x_range(), y, line);
             painter.text(
                 Pos2::new(plot.left() - 4.0, y),
                 egui::Align2::RIGHT_CENTER,
-                format!("{db:.0}"),
+                fixed(db, step),
                 font.clone(),
                 text,
             );
-            db += step;
+            tick += 1.0;
         }
         painter.text(
             Pos2::new(plot.left() - 4.0, plot.top()),

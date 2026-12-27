@@ -135,7 +135,7 @@ pub struct Band {
 }
 
 /// Narrowest band, as a part of the full band's height on the scale's axis.
-const MIN_BAND: f64 = 1e-4;
+pub(crate) const MIN_BAND: f64 = 1e-4;
 
 impl Band {
     /// All of it: the scale's lowest frequency to Nyquist.

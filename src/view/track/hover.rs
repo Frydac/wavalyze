@@ -9,7 +9,7 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum TrackScrollAction {
+pub(crate) enum TrackScrollAction {
     PanX { nr_pixels: f32 },
     PanY { nr_pixels: f32 },
     ZoomX { nr_pixels: f32, center_x: f32 },
@@ -147,7 +147,8 @@ pub fn ui_hover(
     }
 }
 
-fn track_scroll_action(
+/// What the wheel does over a lane or plot, from the modifiers.
+pub(crate) fn track_scroll_action(
     modifiers: egui::Modifiers,
     scroll: egui::Vec2,
     zoom_scroll_delta: f32,
