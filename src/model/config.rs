@@ -47,6 +47,8 @@ pub struct Config {
     pub opening: OpeningConfig,
     /// Spectrogram lanes: FFT size, window, dB range, frequency scale.
     pub spectrogram: crate::audio::spectrogram::Settings,
+    /// The Spectrum window: how its curves are computed.
+    pub spectrum: crate::audio::spectrum::Settings,
 }
 
 /// What opening files does.
@@ -334,6 +336,7 @@ impl Default for Config {
             playback: crate::playback::PlaybackConfig::default(),
             opening: OpeningConfig::default(),
             spectrogram: crate::audio::spectrogram::Settings::default(),
+            spectrum: crate::audio::spectrum::Settings::default(),
         }
     }
 }

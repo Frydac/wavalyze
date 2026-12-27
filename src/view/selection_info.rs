@@ -69,6 +69,7 @@ pub fn ui_selection_info_toolbar(
     block_size: u64,
     actions: &mut Vec<Action>,
     sample_ix_to_screen_x: impl Fn(f64) -> Option<f32>,
+    spectrum_open: &mut bool,
 ) {
     let block_size = block_size.max(1);
     let has_selection = selection_info.is_selected();
@@ -126,25 +127,38 @@ pub fn ui_selection_info_toolbar(
                             .unwrap_or(selection.screen_x_start);
                     actions.push(Action::SetSelection(SelectionInfoE::IsSelected(selection)));
                 }
-                ui.menu_button("⚙", |ui| {
-                    ui.label("Start edit");
-                    ui.radio_value(
-                        &mut config.selection.start_edit_mode,
-                        StartEditMode::KeepEnd,
-                        "keep end",
-                    );
-                    ui.radio_value(
-                        &mut config.selection.start_edit_mode,
-                        StartEditMode::KeepLength,
-                        "keep length",
-                    );
+                // One row, so the buttons don't make the panel taller than its grid.
+                ui.horizontal(|ui| {
+                    ui.menu_button("⚙", |ui| {
+                        ui.label("Start edit");
+                        ui.radio_value(
+                            &mut config.selection.start_edit_mode,
+                            StartEditMode::KeepEnd,
+                            "keep end",
+                        );
+                        ui.radio_value(
+                            &mut config.selection.start_edit_mode,
+                            StartEditMode::KeepLength,
+                            "keep length",
+                        );
+                    });
+                    let zoom_button = ui
+                        .add_enabled(has_selection, egui::Button::new("🔍"))
+                        .on_hover_text("Zoom to selection");
+                    if zoom_button.clicked() {
+                        actions.push(Action::ZoomToSelection);
+                    }
+                    if ui
+                        .add(egui::Button::new("📈").selected(*spectrum_open))
+                        .on_hover_text(format!(
+                            "Open or close the Spectrum window: {}",
+                            super::SPECTRUM_HELP
+                        ))
+                        .clicked()
+                    {
+                        *spectrum_open = !*spectrum_open;
+                    }
                 });
-                let zoom_button = ui
-                    .add_enabled(has_selection, egui::Button::new("🔍"))
-                    .on_hover_text("Zoom to selection");
-                if zoom_button.clicked() {
-                    actions.push(Action::ZoomToSelection);
-                }
             });
 
             egui::Grid::new(ui.id().with("selection_toolbar_grid"))

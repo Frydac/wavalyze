@@ -14,6 +14,7 @@ pub mod drop_choice;
 pub mod file;
 mod file_loader;
 pub mod fps;
+mod frequency_axis;
 pub mod grid;
 pub mod groups;
 pub mod jobs;
@@ -22,6 +23,7 @@ mod overview;
 pub mod perf;
 pub mod ruler;
 pub mod selection_info;
+mod spectrum;
 pub mod track;
 pub mod track_sidebar_header;
 pub mod tracks_panel;
@@ -79,6 +81,7 @@ pub struct View {
     settings_tab: config::SettingsTab,
     audio_devices: Option<audio_settings::DeviceCache>,
     downmix_window: downmix::DownmixWindow,
+    spectrum_window: spectrum::SpectrumWindow,
 }
 
 impl View {
@@ -98,6 +101,7 @@ impl View {
             settings_tab: config::SettingsTab::default(),
             audio_devices: None,
             downmix_window: downmix::DownmixWindow::default(),
+            spectrum_window: spectrum::SpectrumWindow::default(),
         }
     }
 
@@ -128,6 +132,7 @@ impl View {
         }
         // Finished spectrogram images; the worker wakes the UI when one is done.
         self.model.drain_spectrograms(ctx);
+        self.model.drain_spectra(ctx);
         self.model.playback.collect_garbage();
         crate::log::set_level(self.model.user_config.log_level);
         if let Some(wait) = self.model.save_config_if_due() {
@@ -177,6 +182,7 @@ impl View {
         diff_pairing::ui_modal(ctx, &mut self.model);
         drop_choice::ui_modal(ctx, &mut self.model);
         self.downmix_window.ui(ctx, &mut self.model);
+        self.spectrum_window.ui(ctx, &mut self.model);
         self.ui_tracing_window(ctx);
 
         let had_dropped_files = self.handle_drag_and_drop_into_app(ctx);
@@ -211,6 +217,7 @@ impl View {
                         self.model.block_size,
                         &mut self.model.actions,
                         |sample_ix| self.model.tracks.sample_ix_to_screen_x(sample_ix),
+                        &mut self.spectrum_window.open,
                     );
                     ui.group(|ui| {
                         let mut blocks_enabled = config.blocks.enabled;
@@ -501,6 +508,13 @@ impl View {
                     }
                     if ui.button("Downmix matrix…").clicked() {
                         self.downmix_window.open = true;
+                        ui.close_menu();
+                    }
+                    if ui
+                        .checkbox(&mut self.spectrum_window.open, "Spectrum")
+                        .on_hover_text(SPECTRUM_HELP)
+                        .clicked()
+                    {
                         ui.close_menu();
                     }
                     ui.menu_button("Theme", egui::widgets::global_theme_preference_buttons);
@@ -840,6 +854,10 @@ impl View {
 #[cfg(test)]
 #[path = "file_drop_tests.rs"]
 mod file_drop_tests;
+
+/// What the Spectrum window shows, for the buttons that open it.
+const SPECTRUM_HELP: &str = "Level against frequency, a curve per track (the selected tracks, or \
+     else the visible ones) over the selection, or else the visible range.";
 
 /// Send what differs between `edited`, a copy of the model's config that a view changed, and
 /// the model's config, as [`Action::ChangeConfig`]. Nothing when they are equal.

@@ -23,6 +23,7 @@ pub mod ruler;
 pub mod selection_info;
 pub mod shortcuts;
 pub mod spectrogram;
+pub mod spectrum;
 pub mod stats;
 pub mod time_camera;
 pub mod track;
@@ -105,6 +106,8 @@ pub struct Model {
     config_saving: config_patch::ConfigSaving,
     /// Renders spectrogram lane images in the background.
     pub spectrograms: spectrogram::SpectrogramWorker,
+    /// Computes the Spectrum window's curves in the background.
+    pub spectra: spectrum::SpectrumWorker,
 }
 
 impl Default for Model {
@@ -133,6 +136,7 @@ impl Default for Model {
             last_open_batch: 0,
             config_saving: config_patch::ConfigSaving::new(Config::default()),
             spectrograms: spectrogram::SpectrogramWorker::default(),
+            spectra: spectrum::SpectrumWorker::default(),
         }
     }
 }

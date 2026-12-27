@@ -1,0 +1,529 @@
+//! The Spectrum window: one plot of level against frequency with a curve per track (the selected
+//! tracks, or else the visible ones) over the waveform selection, or else the visible range. The
+//! curves follow the selection; the method (average, average + max, whole range) is a setting.
+//! Frequency axis and dB range as in the spectrogram settings.
+
+use std::collections::{HashMap, HashSet};
+
+use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke};
+
+use crate::{
+    audio::{
+        spectrogram::{Band, FrequencyScale, pixel_sources},
+        spectrum::{MAX_WHOLE, Method, Spectrum},
+    },
+    model::{Model, spectrum::Key, track::TrackId},
+    view::frequency_axis::{frequency_ticks, hz_readout, nice_step},
+};
+
+/// Curve colors, in track order (Tableau 10).
+const PALETTE: [Color32; 10] = [
+    Color32::from_rgb(0x4e, 0x79, 0xa7),
+    Color32::from_rgb(0xf2, 0x8e, 0x2b),
+    Color32::from_rgb(0xe1, 0x57, 0x59),
+    Color32::from_rgb(0x76, 0xb7, 0xb2),
+    Color32::from_rgb(0x59, 0xa1, 0x4f),
+    Color32::from_rgb(0xed, 0xc9, 0x48),
+    Color32::from_rgb(0xb0, 0x7a, 0xa1),
+    Color32::from_rgb(0xff, 0x9d, 0xa7),
+    Color32::from_rgb(0x9c, 0x75, 0x5f),
+    Color32::from_rgb(0xba, 0xb0, 0xac),
+];
+
+/// Room around the plot for the axis labels.
+const LEFT: f32 = 40.0;
+const BOTTOM: f32 = 18.0;
+const TOP: f32 = 6.0;
+const RIGHT: f32 = 10.0;
+
+/// A curve brought down to one level per pixel column, for one plot width and axis.
+#[derive(Debug, Clone, PartialEq)]
+struct Columns {
+    key: Key,
+    width: usize,
+    scale: FrequencyScale,
+    band: Band,
+    /// Average and max per column, up to the curve's Nyquist frequency.
+    average: Vec<f32>,
+    max: Vec<f32>,
+}
+
+#[derive(Debug, Default)]
+pub struct SpectrumWindow {
+    pub open: bool,
+    /// Tracks whose curve is switched off in the legend.
+    hidden: HashSet<TrackId>,
+    columns: HashMap<TrackId, Columns>,
+    /// Counts the openings: each one gets its own viewport, as egui keeps a closed viewport's
+    /// close request and would close a reopened one with the same id at once.
+    openings: u64,
+    was_open: bool,
+}
+
+/// One curve to draw.
+struct Curve {
+    track_id: TrackId,
+    label: String,
+    color: Color32,
+    computing: bool,
+}
+
+impl SpectrumWindow {
+    /// Show the window when open: its own OS window where the platform allows (native), else
+    /// a window inside the main one (web).
+    pub fn ui(&mut self, ctx: &egui::Context, model: &mut Model) {
+        if self.open && !self.was_open {
+            self.openings += 1;
+        }
+        self.was_open = self.open;
+        if !self.open {
+            return;
+        }
+        if ctx.embed_viewports() {
+            let mut open = self.open;
+            egui::Window::new("Spectrum")
+                .open(&mut open)
+                .resizable(true)
+                .default_size([720.0, 420.0])
+                .show(ctx, |ui| self.contents(ui, model, false));
+            self.open = open;
+            return;
+        }
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Spectrum")
+            .with_inner_size([820.0, 460.0])
+            .with_min_inner_size([400.0, 240.0]);
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of(("spectrum_window", self.openings)),
+            builder,
+            |ui, _class| {
+                let close = ui
+                    .ctx()
+                    .input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+                if close {
+                    self.open = false;
+                }
+                egui::CentralPanel::default().show_inside(ui, |ui| self.contents(ui, model, true));
+            },
+        );
+    }
+
+    /// The method and what the curves are over on top, the curves on the right, the plot.
+    /// `own_window`: in its own OS window, which gets a close button here (a window manager
+    /// may not draw one).
+    fn contents(&mut self, ui: &mut egui::Ui, model: &mut Model, own_window: bool) {
+        let tracks = model.spectrum_tracks();
+        for &track_id in &tracks {
+            if let Some(key) = model.spectrum_key(track_id) {
+                model.want_spectrum(track_id, key);
+            }
+        }
+        self.columns.retain(|id, _| tracks.contains(id));
+
+        let mut config = model.user_config.clone();
+        egui::TopBottomPanel::top("spectrum_header").show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                if own_window
+                    && ui
+                        .button("Close")
+                        .on_hover_text("Close the Spectrum window (Esc)")
+                        .clicked()
+                {
+                    self.open = false;
+                }
+                let method = &mut config.spectrum.method;
+                egui::ComboBox::from_id_salt("spectrum_method")
+                    .selected_text(method.label())
+                    .show_ui(ui, |ui| {
+                        for option in Method::ALL {
+                            ui.selectable_value(method, option, option.label())
+                                .on_hover_text(option.help());
+                        }
+                    })
+                    .response
+                    .on_hover_text(method.help());
+                ui.add(
+                    egui::Label::new(egui::RichText::new(describe(model, &tracks)).weak())
+                        .truncate(),
+                );
+            });
+        });
+        super::push_config_change(model, &config);
+
+        let curves: Vec<Curve> = tracks
+            .iter()
+            .enumerate()
+            .map(|(ix, &track_id)| Curve {
+                track_id,
+                label: super::track::track_label(model, track_id),
+                color: PALETTE[ix % PALETTE.len()],
+                computing: model.spectra.is_computing(track_id),
+            })
+            .collect();
+        egui::SidePanel::right("spectrum_curves")
+            .resizable(true)
+            .default_width(220.0)
+            .min_width(80.0)
+            .show_inside(ui, |ui| self.legend(ui, &curves));
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            if curves.is_empty() {
+                ui.weak("No tracks: open a file, or show a track.");
+            } else {
+                self.plot(ui, model, &curves);
+            }
+        });
+    }
+
+    /// The curves, one per row: a checkbox to show it, its color and its track.
+    fn legend(&mut self, ui: &mut egui::Ui, curves: &[Curve]) {
+        ui.strong("Curves").on_hover_text(
+            "The selected tracks, or else the visible ones. Select tracks with a click on their name \
+             in the Tracks tab or in the track header (Ctrl: add, Shift: range).",
+        );
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for curve in curves {
+                let mut shown = !self.hidden.contains(&curve.track_id);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ui.checkbox(&mut shown, "").changed() {
+                        if shown {
+                            self.hidden.remove(&curve.track_id);
+                        } else {
+                            self.hidden.insert(curve.track_id);
+                        }
+                    }
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 10.0), egui::Sense::hover());
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.center().y,
+                        Stroke::new(2.5, curve.color),
+                    );
+                    if curve.computing {
+                        ui.weak("…");
+                    }
+                    // A truncated label shows its full text on hover by itself.
+                    ui.add(egui::Label::new(&curve.label).truncate());
+                });
+            }
+        });
+    }
+
+    fn plot(&mut self, ui: &mut egui::Ui, model: &Model, curves: &[Curve]) {
+        let size = ui.available_size().max(egui::vec2(300.0, 160.0));
+        let (outer, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let plot = Rect::from_min_max(
+            outer.min + egui::vec2(LEFT, TOP),
+            outer.max - egui::vec2(RIGHT, BOTTOM),
+        );
+        let painter = ui.painter().with_clip_rect(outer.intersect(ui.clip_rect()));
+        painter.rect_filled(plot, 0.0, ui.visuals().extreme_bg_color);
+
+        let settings = model.user_config.spectrogram;
+        let scale = settings.frequency_scale;
+        let nyquist = curves
+            .iter()
+            .filter_map(|curve| model.spectra.shown(curve.track_id))
+            .map(|(key, _)| key.request.sample_rate as f64 / 2.0)
+            .fold(0.0, f64::max);
+        let nyquist = if nyquist > 0.0 { nyquist } else { 24_000.0 };
+        let band = Band::full(scale, nyquist);
+        let y_of = |db: f32| plot.bottom() - settings.db_fraction(db) * plot.height();
+
+        self.grid(
+            ui,
+            &painter,
+            plot,
+            scale,
+            band,
+            settings.db_floor,
+            settings.db_ceiling,
+        );
+
+        let width = plot.width().round().max(1.0) as usize;
+        let show_max = model.user_config.spectrum.method == Method::AverageMax;
+        for curve in curves {
+            if self.hidden.contains(&curve.track_id) {
+                continue;
+            }
+            let Some(columns) = self.columns_of(model, curve.track_id, width, scale, band) else {
+                continue;
+            };
+            let points = |levels: &[f32]| -> Vec<Pos2> {
+                levels
+                    .iter()
+                    .enumerate()
+                    .map(|(column, &db)| Pos2::new(plot.left() + column as f32 + 0.5, y_of(db)))
+                    .collect()
+            };
+            if show_max {
+                painter.add(Shape::line(
+                    points(&columns.max),
+                    Stroke::new(1.0, curve.color.gamma_multiply(0.6)),
+                ));
+            }
+            painter.add(Shape::line(
+                points(&columns.average),
+                Stroke::new(1.5, curve.color),
+            ));
+        }
+
+        if let Some(pos) = response.hover_pos().filter(|pos| plot.contains(*pos)) {
+            let column = ((pos.x - plot.left()) as usize).min(width - 1);
+            let x = 1.0 - (column as f64 + 0.5) / width as f64;
+            let hz = scale.hz_at(x, band);
+            let hz_per_point = (scale.hz_at(x - 0.5 / width as f64, band)
+                - scale.hz_at(x + 0.5 / width as f64, band))
+            .abs();
+            painter.vline(
+                pos.x,
+                plot.y_range(),
+                Stroke::new(1.0, ui.visuals().weak_text_color()),
+            );
+            let mut lines = vec![(hz_readout(hz, hz_per_point), ui.visuals().text_color())];
+            for curve in curves {
+                let level = |levels: &[f32]| levels.get(column).copied();
+                let Some(columns) = self
+                    .columns
+                    .get(&curve.track_id)
+                    .filter(|_| !self.hidden.contains(&curve.track_id))
+                else {
+                    continue;
+                };
+                let Some(average) = level(&columns.average) else {
+                    continue;
+                };
+                let max = level(&columns.max)
+                    .filter(|_| show_max)
+                    .map(|max| format!(", max {max:.1}"))
+                    .unwrap_or_default();
+                lines.push((
+                    format!("{}: {average:.1}{max} dB", curve.label),
+                    curve.color,
+                ));
+            }
+            readout(ui, &painter, plot, lines);
+        }
+    }
+
+    /// The grid and axis labels: frequency ticks along the bottom, dB along the left.
+    #[allow(clippy::too_many_arguments)]
+    fn grid(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        plot: Rect,
+        scale: FrequencyScale,
+        band: Band,
+        floor: f32,
+        ceiling: f32,
+    ) {
+        let line = Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color);
+        let text = ui.visuals().weak_text_color();
+        let font = FontId::proportional(11.0);
+        let x_of = |hz: f64| plot.left() + (1.0 - scale.y_of(hz, band)) as f32 * plot.width();
+        let mut free_from = f32::NEG_INFINITY;
+        for tick in frequency_ticks(scale, band, plot.width()) {
+            let x = x_of(tick.hz);
+            let Some(label) = tick.label else {
+                painter.vline(
+                    x,
+                    plot.y_range(),
+                    Stroke::new(1.0, line.color.gamma_multiply(0.5)),
+                );
+                continue;
+            };
+            painter.vline(x, plot.y_range(), line);
+            let galley = painter.layout_no_wrap(label, font.clone(), text);
+            let left =
+                (x - galley.size().x / 2.0).clamp(plot.left(), plot.right() - galley.size().x);
+            if left >= free_from {
+                free_from = left + galley.size().x + 6.0;
+                painter.galley(Pos2::new(left, plot.bottom() + 2.0), galley, text);
+            }
+        }
+        let span = ceiling - floor;
+        if span <= 0.0 {
+            return;
+        }
+        let step = nice_step(f64::from(span) * 24.0 / f64::from(plot.height().max(1.0))) as f32;
+        let mut db = (floor / step).ceil() * step;
+        while db <= ceiling {
+            let y = plot.bottom() - (db - floor) / span * plot.height();
+            painter.hline(plot.x_range(), y, line);
+            painter.text(
+                Pos2::new(plot.left() - 4.0, y),
+                egui::Align2::RIGHT_CENTER,
+                format!("{db:.0}"),
+                font.clone(),
+                text,
+            );
+            db += step;
+        }
+        painter.text(
+            Pos2::new(plot.left() - 4.0, plot.top()),
+            egui::Align2::RIGHT_TOP,
+            "dB",
+            font,
+            text,
+        );
+    }
+
+    /// The curve of `track_id` per pixel column, from the cache or brought down from its bins.
+    fn columns_of(
+        &mut self,
+        model: &Model,
+        track_id: TrackId,
+        width: usize,
+        scale: FrequencyScale,
+        band: Band,
+    ) -> Option<&Columns> {
+        let (key, spectrum) = model.spectra.shown(track_id)?;
+        let fresh = self.columns.get(&track_id).is_some_and(|columns| {
+            columns.key == *key
+                && columns.width == width
+                && columns.scale == scale
+                && columns.band == band
+        });
+        if !fresh {
+            let nyquist = key.request.sample_rate as f64 / 2.0;
+            let (average, max) = to_columns(spectrum, scale, band, width, nyquist);
+            self.columns.insert(
+                track_id,
+                Columns {
+                    key: *key,
+                    width,
+                    scale,
+                    band,
+                    average,
+                    max,
+                },
+            );
+        }
+        self.columns.get(&track_id)
+    }
+}
+
+/// A spectrum brought down to `width` pixel columns along `band` (left: low), each the highest
+/// bin inside it or between the two nearest; columns past `nyquist` are left off.
+fn to_columns(
+    spectrum: &Spectrum,
+    scale: FrequencyScale,
+    band: Band,
+    width: usize,
+    nyquist: f64,
+) -> (Vec<f32>, Vec<f32>) {
+    let nr_bins = spectrum.average.len();
+    if nr_bins < 2 || width == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    // Columns up to the curve's Nyquist frequency.
+    let end = (0..width)
+        .take_while(|&column| {
+            scale.hz_at(1.0 - (column as f64 + 0.5) / width as f64, band) <= nyquist
+        })
+        .count();
+    let sources = pixel_sources(scale, band, spectrum.bin_hz, nr_bins, width);
+    let pick = |levels: &[f32]| -> Vec<f32> {
+        sources
+            .iter()
+            .rev()
+            .take(end)
+            .map(|source| source.level(levels))
+            .collect()
+    };
+    (pick(&spectrum.average), pick(&spectrum.max))
+}
+
+/// What the curves are over, from the first one shown: "Selection: 0.300 s · FFT 2048, Hann
+/// · 27 frames".
+fn describe(model: &Model, tracks: &[TrackId]) -> String {
+    let what = if model.tracks.selection_info.is_selected() {
+        "Selection"
+    } else {
+        "Visible range"
+    };
+    let Some((key, spectrum)) = tracks.iter().find_map(|&id| model.spectra.shown(id)) else {
+        return format!("{what}: computing…");
+    };
+    let request = key.request;
+    let seconds = |samples: usize| samples as f64 / request.sample_rate as f64;
+    let length = seconds(request.end - request.start);
+    if request.whole {
+        let capped = if spectrum.samples >= MAX_WHOLE {
+            format!(" (its first {:.1} s)", seconds(spectrum.samples))
+        } else {
+            String::new()
+        };
+        format!(
+            "{what}: {length:.3} s · one FFT{capped}, {} steps",
+            hz_readout(spectrum.bin_hz, spectrum.bin_hz / 10.0)
+        )
+    } else {
+        format!(
+            "{what}: {length:.3} s · FFT {}, {} · {} frames",
+            request.fft_size,
+            request.window.label(),
+            spectrum.frames
+        )
+    }
+}
+
+/// The hover readout in the plot's top-right corner: frequency, then each curve's level.
+fn readout(ui: &egui::Ui, painter: &egui::Painter, plot: Rect, lines: Vec<(String, Color32)>) {
+    let font = FontId::proportional(12.0);
+    let galleys: Vec<_> = lines
+        .into_iter()
+        .map(|(text, color)| painter.layout_no_wrap(text, font.clone(), color))
+        .collect();
+    let width = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let height: f32 = galleys.iter().map(|g| g.size().y).sum();
+    let rect = Rect::from_min_size(
+        Pos2::new(plot.right() - width - 12.0, plot.top() + 4.0),
+        egui::vec2(width + 8.0, height + 6.0),
+    );
+    painter.rect(
+        rect,
+        3.0,
+        ui.visuals().window_fill.gamma_multiply(0.9),
+        ui.visuals().window_stroke(),
+        egui::epaint::StrokeKind::Inside,
+    );
+    let mut y = rect.top() + 3.0;
+    for galley in galleys {
+        let h = galley.size().y;
+        painter.galley(Pos2::new(rect.left() + 4.0, y), galley, Color32::WHITE);
+        y += h;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spectrum(levels: Vec<f32>, bin_hz: f64) -> Spectrum {
+        Spectrum {
+            bin_hz,
+            max: levels.iter().map(|l| l + 10.0).collect(),
+            average: levels,
+            frames: 1,
+            samples: 0,
+        }
+    }
+
+    #[test]
+    fn columns_take_the_loudest_bin_and_stop_at_the_curves_nyquist() {
+        // 11 bins 100 Hz apart (0 to 1 kHz), a peak at 300 Hz.
+        let mut levels = vec![-100.0; 11];
+        levels[3] = -10.0;
+        let spectrum = spectrum(levels, 100.0);
+        let linear = FrequencyScale::Linear;
+        // A plot up to 2 kHz, 10 columns of 200 Hz: the curve ends at 1 kHz.
+        let band = Band::full(linear, 2_000.0);
+        let (average, max) = to_columns(&spectrum, linear, band, 10, 1_000.0);
+        assert_eq!(average.len(), 5);
+        assert_eq!(average[1], -10.0);
+        assert_eq!(max[1], 0.0);
+        assert_eq!(average[0], -100.0);
+    }
+}

@@ -245,25 +245,48 @@ impl Request {
     }
 }
 
-/// Where a pixel row takes its level from.
+/// Where a pixel row (or column) along the frequency axis takes its level from.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum RowSource {
-    /// The highest level of these bins (the row spans one or more whole bins).
+pub(crate) enum RowSource {
+    /// The highest level of these bins (the pixel spans one or more whole bins).
     Max { first: usize, last: usize },
-    /// Between two neighbouring bins (the row is narrower than a bin).
+    /// Between two neighbouring bins (the pixel is narrower than a bin).
     Lerp { bin: usize, frac: f32 },
 }
 
+impl RowSource {
+    /// The level from one value per bin.
+    pub(crate) fn level(self, bins: &[f32]) -> f32 {
+        match self {
+            Max { first, last } => bins[first..=last]
+                .iter()
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max),
+            Lerp { bin, frac } => bins[bin] + (bins[bin + 1] - bins[bin]) * frac,
+        }
+    }
+}
+
 fn row_sources(request: &Request, nr_bins: usize, fft_size: usize) -> Vec<RowSource> {
-    let band = request.band;
     let bin_hz = request.sample_rate as f64 / fft_size as f64;
-    let rows = request.height;
     let scale = request.settings.frequency_scale;
+    pixel_sources(scale, request.band, bin_hz, nr_bins, request.height)
+}
+
+/// The source of each of `pixels` along the frequency axis, from `band.high` (the first) down
+/// to `band.low`, for `nr_bins` bins `bin_hz` apart (at least two).
+pub(crate) fn pixel_sources(
+    scale: FrequencyScale,
+    band: Band,
+    bin_hz: f64,
+    nr_bins: usize,
+    pixels: usize,
+) -> Vec<RowSource> {
     let last_bin = nr_bins - 1;
-    (0..rows)
+    (0..pixels)
         .map(|row| {
-            let top = scale.hz_at(row as f64 / rows as f64, band) / bin_hz;
-            let bottom = scale.hz_at((row + 1) as f64 / rows as f64, band) / bin_hz;
+            let top = scale.hz_at(row as f64 / pixels as f64, band) / bin_hz;
+            let bottom = scale.hz_at((row + 1) as f64 / pixels as f64, band) / bin_hz;
             let first = bottom.ceil();
             let last = top.floor();
             if first <= last {
@@ -272,7 +295,7 @@ fn row_sources(request: &Request, nr_bins: usize, fft_size: usize) -> Vec<RowSou
                     last: (last as usize).min(last_bin),
                 }
             } else {
-                let center = scale.hz_at((row as f64 + 0.5) / rows as f64, band) / bin_hz;
+                let center = scale.hz_at((row as f64 + 0.5) / pixels as f64, band) / bin_hz;
                 let bin = (center.floor() as usize).min(last_bin.saturating_sub(1));
                 Lerp {
                     bin,
@@ -299,16 +322,7 @@ pub fn render(buffer: &BufferE, request: &Request) -> Image {
             || (Stft::new(fft_size, window), vec![0.0; nr_bins]),
             |(stft, bins), column| {
                 stft.column_db_e(buffer, request.column_center(column, columns), bins);
-                sources
-                    .iter()
-                    .map(|source| match *source {
-                        Max { first, last } => bins[first..=last]
-                            .iter()
-                            .copied()
-                            .fold(f32::NEG_INFINITY, f32::max),
-                        Lerp { bin, frac } => bins[bin] + (bins[bin + 1] - bins[bin]) * frac,
-                    })
-                    .collect()
+                sources.iter().map(|source| source.level(bins)).collect()
             },
         )
         .collect();

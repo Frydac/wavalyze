@@ -153,8 +153,24 @@ impl Stft {
     /// Levels (dBFS) of the frame of `size` samples starting at `center - size / 2`, one per
     /// bin into `out` (`nr_bins()` long). Samples outside the buffer count as zeros.
     pub fn column_db<T: Sample>(&mut self, buffer: &Buffer<T>, center: i64, out: &mut [f32]) {
+        self.amplitudes(&buffer.data, buffer.bit_depth, center, out);
+        for level in out.iter_mut() {
+            *level = magnitude_db(*level);
+        }
+    }
+
+    /// Amplitudes (1.0: a full-scale sine) of the frame of `size` samples starting at
+    /// `center - size / 2` in `data`, one per bin into `out` (`nr_bins()` long). Samples outside
+    /// `data` count as zeros, so a slice keeps the frame inside it.
+    pub fn amplitudes<T: Sample>(
+        &mut self,
+        data: &[T],
+        bit_depth: u16,
+        center: i64,
+        out: &mut [f32],
+    ) {
         assert_eq!(out.len(), self.nr_bins(), "out must hold one level per bin");
-        self.fill_frame(&buffer.data, buffer.bit_depth, center);
+        self.fill_frame(data, bit_depth, center);
         self.fft
             .process_with_scratch(&mut self.frame, &mut self.spectrum, &mut self.scratch)
             .expect("buffers are made by the plan");
@@ -168,7 +184,7 @@ impl Stft {
             } else {
                 2.0 / self.gain
             };
-            *out = magnitude_db(value.norm() * scale);
+            *out = value.norm() * scale;
         }
     }
 
@@ -191,7 +207,7 @@ impl Stft {
 }
 
 /// Amplitude (1.0 = full scale) to dBFS, at least `MIN_DB`.
-fn magnitude_db(magnitude: f32) -> f32 {
+pub fn magnitude_db(magnitude: f32) -> f32 {
     if magnitude > 0.0 {
         (20.0 * magnitude.log10()).max(MIN_DB)
     } else {
