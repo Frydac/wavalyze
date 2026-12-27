@@ -38,7 +38,7 @@ for loaded-channel behavior and restoring removed tracks.
 ## Timeline rulers
 
 Samples, Blocks, and Time are separate rows, each toggled from the **⚙** popup just left of
-the overview, or under **Settings → Timeline rulers**.
+the overview, or under **Settings → Timeline rulers**. Only Time shows by default.
 Drag the handle beside a ruler's checkbox to reorder the rows. The saved order also includes
 hidden rulers, so turning one back on restores its place.
 They share the waveform's time position, zoom, hover, and selection. Time uses seconds,

@@ -120,14 +120,25 @@ pub struct TimelineRulerConfig {
 
 impl Default for TimelineRulerConfig {
     fn default() -> Self {
-        // The browser cannot save settings, so hiding rulers would not last: start with the
-        // sample ruler only there.
-        let all = !cfg!(target_arch = "wasm32");
+        // The time ruler only; the sample and block rulers are a click away.
+        Self {
+            samples: false,
+            blocks: false,
+            time: true,
+            order: TimelineRulerKind::ALL.to_vec(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl TimelineRulerConfig {
+    /// Every ruler shown, for tests of more than one row.
+    pub fn all_visible() -> Self {
         Self {
             samples: true,
-            blocks: all,
-            time: all,
-            order: TimelineRulerKind::ALL.to_vec(),
+            blocks: true,
+            time: true,
+            ..Self::default()
         }
     }
 }
@@ -541,7 +552,10 @@ mod tests {
     #[test]
     fn timeline_order_persists_through_visibility_storage_and_reset() {
         use crate::model::ruler::timeline::TimelineRulerKind::{Blocks, Samples, Time};
-        let mut config = Config::default();
+        let mut config = Config {
+            timeline_rulers: super::TimelineRulerConfig::all_visible(),
+            ..Config::default()
+        };
         assert!(config.reorder_timeline_ruler(Time, Samples, false));
         assert_eq!(config.timeline_ruler_order(), [Time, Samples, Blocks]);
         assert!(!config.reorder_timeline_ruler(Time, Time, true));
@@ -577,7 +591,17 @@ mod tests {
     #[test]
     fn timeline_visibility_and_block_feature_transitions() {
         use crate::model::ruler::timeline::TimelineRulerKind as Kind;
-        let mut config = Config::default();
+        // By default only the time ruler shows.
+        assert_eq!(
+            Config::default()
+                .visible_timeline_rulers()
+                .collect::<Vec<_>>(),
+            [Kind::Time]
+        );
+        let mut config = Config {
+            timeline_rulers: super::TimelineRulerConfig::all_visible(),
+            ..Config::default()
+        };
         assert_eq!(
             config.visible_timeline_rulers().collect::<Vec<_>>(),
             Kind::ALL
@@ -612,11 +636,15 @@ mod tests {
                 mask.count_ones() as usize
             );
             restored.reset_to_default();
-            assert_eq!(restored.visible_timeline_rulers().count(), 3);
+            assert_eq!(
+                restored.visible_timeline_rulers().collect::<Vec<_>>(),
+                [Kind::Time]
+            );
         }
+        // A config without ruler settings gets the default: the time ruler only.
         let old: Config = toml::from_str("[blocks]\nenabled = false\n").unwrap();
         assert!(!old.timeline_ruler_visible(Kind::Blocks));
-        assert!(old.timeline_ruler_visible(Kind::Samples));
+        assert!(!old.timeline_ruler_visible(Kind::Samples));
         assert!(old.timeline_ruler_visible(Kind::Time));
     }
 

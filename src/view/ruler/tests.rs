@@ -3,6 +3,7 @@ use crate::model::selection_info::{SelectionInfo, SelectionInfoE};
 
 fn model() -> model::Model {
     let mut model = model::Model::new();
+    model.user_config.timeline_rulers = model::config::TimelineRulerConfig::all_visible();
     #[cfg(not(target_arch = "wasm32"))]
     model.files.changes.disable_watcher();
     let buffer = crate::audio::buffer::BufferE::F32(crate::audio::buffer::Buffer::with_size(
@@ -214,7 +215,10 @@ fn dragging_ruler_handles_reorders_without_toggling_visibility() {
     ] {
         let ctx = egui::Context::default();
         ctx.style_mut(|style| style.interaction.selectable_labels = true);
-        let mut config = model::Config::default();
+        let mut config = model::Config {
+            timeline_rulers: model::config::TimelineRulerConfig::all_visible(),
+            ..model::Config::default()
+        };
         config.set_timeline_ruler_visible(TimelineRulerKind::Time, false);
         let mut changed = false;
         let mut frame = |config: &mut model::Config, events| {
