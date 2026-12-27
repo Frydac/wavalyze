@@ -4,7 +4,12 @@
 
 use crate::{
     audio::spectrogram::{FrequencyScale, Request, Settings, magma},
-    model::{Model, time_camera::time_to_sample_ix, track::TrackId, track::spectrogram::Key},
+    model::{
+        Model,
+        hover_info::HoverInfoE,
+        time_camera::time_to_sample_ix,
+        track::{Track, TrackId, spectrogram::Key},
+    },
 };
 use anyhow::Result;
 use egui::{Color32, FontId, Pos2, Rect, Stroke};
@@ -16,18 +21,14 @@ pub(super) fn ui_spectrogram(
     track_id: TrackId,
     rect: Rect,
 ) -> Result<()> {
-    let screen_width = model.tracks.ruler.screen_rect().width() as f64;
-    anyhow::ensure!(screen_width > 0.0, "Ruler screen rect width is zero");
-    let time_range = model.tracks.time_camera.time_range(screen_width);
     let audible = model.is_track_audible(track_id);
     let pixels_per_point = ui.ctx().pixels_per_point();
     let track = model
         .tracks
         .get_track(track_id)
         .ok_or_else(|| anyhow::anyhow!("Track {:?} not found", track_id))?;
-    let offset = track.sample_ix_offset();
-    let ix_start = time_to_sample_ix(time_range.start, track.sample_rate) + offset;
-    let ix_end = time_to_sample_ix(time_range.end, track.sample_rate) + offset;
+    let (ix_start, ix_end) = visible_ix_range(model, track)
+        .ok_or_else(|| anyhow::anyhow!("Ruler screen rect width is zero"))?;
     let visible = ix_end > ix_start && rect.width() >= 1.0 && rect.height() >= 1.0;
     if !visible {
         return Ok(());
@@ -85,8 +86,67 @@ pub(super) fn ui_spectrogram(
     Ok(())
 }
 
+/// The local sample index range (end exclusive) the lanes of `track` show across their width.
+fn visible_ix_range(model: &Model, track: &Track) -> Option<(f64, f64)> {
+    let screen_width = model.tracks.ruler.screen_rect().width() as f64;
+    if screen_width <= 0.0 {
+        return None;
+    }
+    let time_range = model.tracks.time_camera.time_range(screen_width);
+    let offset = track.sample_ix_offset();
+    Some((
+        time_to_sample_ix(time_range.start, track.sample_rate) + offset,
+        time_to_sample_ix(time_range.end, track.sample_rate) + offset,
+    ))
+}
+
+/// Under the pointer in a spectrogram lane: the frequency there and the level of the shown
+/// image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Hovered {
+    /// Pointer y on screen.
+    pub y: f32,
+    pub hz: f64,
+    /// `None` while no image covers the pointer.
+    pub db: Option<f32>,
+}
+
+/// What the pointer is over in the spectrogram lane of `track_id`, drawn in `canvas`.
+pub(super) fn hovered(model: &Model, track_id: TrackId, canvas: Rect) -> Option<Hovered> {
+    let HoverInfoE::IsHovered(hover) = &model.tracks.hover_info else {
+        return None;
+    };
+    let pos: Pos2 = (&hover.screen_pos).into();
+    let over = hover.track_id == Some(track_id) && canvas.contains(pos) && canvas.height() > 0.0;
+    if !over {
+        return None;
+    }
+    let track = model.tracks.get_track(track_id)?;
+    let (ix_start, ix_end) = visible_ix_range(model, track)?;
+    let x = ((pos.x - canvas.left()) / canvas.width()) as f64;
+    let ix = ix_start + x * (ix_end - ix_start);
+    let y = ((pos.y - canvas.top()) / canvas.height()) as f64;
+    let scale = model.user_config.spectrogram.frequency_scale;
+    Some(Hovered {
+        y: pos.y,
+        hz: scale.hz_at(y, track.sample_rate as f64 / 2.0),
+        db: track
+            .spectrogram
+            .shown()
+            .and_then(|shown| shown.db_at(ix, y)),
+    })
+}
+
 /// The Hz ruler beside the spectrogram lane, ticks on the right edge like the value rulers.
-pub(super) fn ui_frequency_ruler(ui: &egui::Ui, rect: Rect, sample_rate: u32, settings: &Settings) {
+/// With the pointer in the lane: a label with the frequency and level there.
+pub(super) fn ui_frequency_ruler(
+    ui: &egui::Ui,
+    rect: Rect,
+    sample_rate: u32,
+    settings: &Settings,
+    hovered: Option<Hovered>,
+    accent: Color32,
+) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect(
         rect,
@@ -101,6 +161,15 @@ pub(super) fn ui_frequency_ruler(ui: &egui::Ui, rect: Rect, sample_rate: u32, se
     let font = FontId::proportional(12.0);
     let y_of = |hz: f64| rect.top() + scale.y_of(hz, nyquist) as f32 * rect.height();
 
+    // The hover label first: tick labels under it are left out.
+    let hover_label = hovered.map(|hovered| {
+        let level = hovered
+            .db
+            .map(|db| format!("\n{db:.1} dB"))
+            .unwrap_or_default();
+        let text = format!("{}{level}", hz_readout(hovered.hz));
+        crate::view::value_ruler2::draw_hover_label(ui, rect, hovered.y, text, accent).expand(2.0)
+    });
     let mut last_label_y = f32::INFINITY;
     for tick in frequency_ticks(scale, nyquist, rect.height()) {
         let y = y_of(tick.hz);
@@ -114,8 +183,13 @@ pub(super) fn ui_frequency_ruler(ui: &egui::Ui, rect: Rect, sample_rate: u32, se
             let galley = painter.layout_no_wrap(hz_label(tick.hz), font.clone(), color);
             let half = galley.size().y / 2.0;
             let top = (y - half).clamp(rect.top() + 1.0, rect.bottom() - 2.0 * half - 1.0);
-            painter.galley(Pos2::new(rect.left() + 4.0, top), galley, color);
-            last_label_y = y;
+            let pos = Pos2::new(rect.left() + 4.0, top);
+            let under_hover = hover_label
+                .is_some_and(|label| label.intersects(Rect::from_min_size(pos, galley.size())));
+            if !under_hover {
+                painter.galley(pos, galley, color);
+                last_label_y = y;
+            }
         }
     }
     ui.interact(rect, ui.id().with("frequency_ruler"), egui::Sense::hover())
@@ -126,8 +200,14 @@ pub(super) fn ui_frequency_ruler(ui: &egui::Ui, rect: Rect, sample_rate: u32, se
         ));
 }
 
-/// The color bar beside the spectrogram lane: the colors from the dB ceiling (top) to the floor.
-pub(super) fn ui_color_bar(ui: &egui::Ui, rect: Rect, settings: &Settings) {
+/// The color bar beside the spectrogram lane: the colors from the dB ceiling (top) to the floor,
+/// with a mark at `hovered_db`, the level under the pointer in the lane.
+pub(super) fn ui_color_bar(
+    ui: &egui::Ui,
+    rect: Rect,
+    settings: &Settings,
+    hovered_db: Option<f32>,
+) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let rows = rect.height().ceil().max(1.0) as usize;
     for row in 0..rows {
@@ -138,6 +218,13 @@ pub(super) fn ui_color_bar(ui: &egui::Ui, rect: Rect, settings: &Settings) {
             0.0,
             magma::color(t),
         );
+    }
+    if let Some(db) = hovered_db {
+        let y = rect.bottom() - settings.db_fraction(db) * rect.height();
+        let y = y.clamp(rect.top() + 1.0, rect.bottom() - 1.0);
+        let line = [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)];
+        painter.line_segment(line, Stroke::new(3.0, Color32::BLACK));
+        painter.line_segment(line, Stroke::new(1.0, Color32::WHITE));
     }
     let response = ui.interact(rect, ui.id().with("color_bar"), egui::Sense::hover());
     let here = response.hover_pos().map(|pos| {
@@ -220,9 +307,30 @@ fn hz_label(hz: f64) -> String {
     }
 }
 
+/// The hovered frequency: "43.1 Hz", "997 Hz", "1.25 kHz", "12.3 kHz".
+fn hz_readout(hz: f64) -> String {
+    if hz < 100.0 {
+        format!("{hz:.1} Hz")
+    } else if hz < 1000.0 {
+        format!("{hz:.0} Hz")
+    } else if hz < 10_000.0 {
+        format!("{:.2} kHz", hz / 1000.0)
+    } else {
+        format!("{:.1} kHz", hz / 1000.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hz_readout_keeps_three_digits() {
+        assert_eq!(hz_readout(43.07), "43.1 Hz");
+        assert_eq!(hz_readout(997.2), "997 Hz");
+        assert_eq!(hz_readout(1250.0), "1.25 kHz");
+        assert_eq!(hz_readout(12_345.0), "12.3 kHz");
+    }
 
     #[test]
     fn hz_labels_are_short() {

@@ -531,6 +531,9 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
     ui_rulers(ui, model, track_id, layout.db_ruler, layout.amplitude_ruler);
 
     let settings = model.user_config.spectrogram;
+    let hovered = layout
+        .spectrogram_canvas
+        .and_then(|canvas| spectrogram::hovered(model, track_id, canvas));
     if let Some(rect) = layout.frequency_ruler
         && let Some(track) = model.tracks.get_track(track_id)
     {
@@ -541,7 +544,15 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
             rect,
             egui::Layout::top_down(egui::Align::Min),
         );
-        spectrogram::ui_frequency_ruler(&ruler_ui, rect, track.sample_rate, &settings);
+        let accent = model.user_config.active_theme_colors(ui.visuals()).accent;
+        spectrogram::ui_frequency_ruler(
+            &ruler_ui,
+            rect,
+            track.sample_rate,
+            &settings,
+            hovered,
+            accent,
+        );
     }
     if let Some(rect) = layout.color_bar {
         let bar_ui = component_ui(
@@ -551,7 +562,7 @@ fn ui_side(ui: &mut egui::Ui, model: &mut Model, track_id: TrackId, layout: &Tra
             rect,
             egui::Layout::top_down(egui::Align::Min),
         );
-        spectrogram::ui_color_bar(&bar_ui, rect, &settings);
+        spectrogram::ui_color_bar(&bar_ui, rect, &settings, hovered.and_then(|h| h.db));
     }
 }
 

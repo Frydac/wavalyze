@@ -270,7 +270,13 @@ fn draw_value_label(ui: &egui::Ui, rect: Rect, y: f32, text: String) -> Rect {
     text_rect
 }
 
-fn draw_hover_label(ui: &egui::Ui, rect: Rect, y: f32, text: String, tick_color: Color32) -> Rect {
+pub(crate) fn draw_hover_label(
+    ui: &egui::Ui,
+    rect: Rect,
+    y: f32,
+    text: String,
+    tick_color: Color32,
+) -> Rect {
     let tick_line = [
         Pos2::new(rect.right() - 10.0, y),
         Pos2::new(rect.right(), y),

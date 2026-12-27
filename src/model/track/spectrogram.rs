@@ -25,6 +25,23 @@ pub struct Shown {
     pub db: Vec<f32>,
 }
 
+impl Shown {
+    /// The level at local sample index `ix` and `y`, the fraction of the lane's height from the
+    /// top; `None` outside the image.
+    pub fn db_at(&self, ix: f64, y: f64) -> Option<f32> {
+        let request = &self.key.request;
+        let span = request.ix_end - request.ix_start;
+        let x = (ix - request.ix_start) / span;
+        let inside = span > 0.0 && (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
+        if !inside {
+            return None;
+        }
+        let column = ((x * self.columns as f64) as usize).min(self.columns - 1);
+        let row = ((y * self.rows as f64) as usize).min(self.rows - 1);
+        self.db.get(row * self.columns + column).copied()
+    }
+}
+
 impl std::fmt::Debug for Shown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shown")
@@ -89,5 +106,48 @@ impl Spectrogram {
     /// Drop the image (the track shows another buffer now).
     pub(super) fn clear(&mut self) {
         self.shown = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, Shown};
+    use crate::audio::{
+        manager::BufferId,
+        spectrogram::{Request, Settings},
+    };
+
+    #[test]
+    fn db_at_finds_the_texel_under_a_sample_index_and_height() {
+        let (columns, rows) = (4, 2);
+        let request = Request {
+            ix_start: 100.0,
+            ix_end: 500.0,
+            width: columns,
+            height: rows,
+            sample_rate: 48_000,
+            settings: Settings::default(),
+        };
+        let texture = egui::Context::default().load_texture(
+            "test",
+            egui::ColorImage::new([columns, rows], vec![egui::Color32::BLACK; columns * rows]),
+            egui::TextureOptions::LINEAR,
+        );
+        let shown = Shown {
+            key: Key {
+                buffer_id: BufferId::default(),
+                request,
+            },
+            texture,
+            columns,
+            rows,
+            db: (0..8).map(|i| i as f32).collect(),
+        };
+        assert_eq!(shown.db_at(100.0, 0.0), Some(0.0));
+        assert_eq!(shown.db_at(350.0, 0.25), Some(2.0));
+        assert_eq!(shown.db_at(499.0, 0.99), Some(7.0));
+        assert_eq!(shown.db_at(99.0, 0.5), None);
+        assert_eq!(shown.db_at(500.0, 0.5), None);
+        assert_eq!(shown.db_at(200.0, 1.0), None);
     }
 }
